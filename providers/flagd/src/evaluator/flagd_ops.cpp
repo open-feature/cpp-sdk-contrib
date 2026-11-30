@@ -1,6 +1,7 @@
 #include "flagd_ops.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
@@ -517,12 +518,12 @@ absl::StatusOr<nlohmann::json> Fractional(const json_logic::JsonLogic& eval,
 namespace {
 
 // metadata keys owned by flag set metadata
-constexpr std::string_view kReservedMetadataKeys[] = {"flagSetId", "version"};
+constexpr std::array<std::string_view, 2> kReservedMetadataKeys = {"flagSetId",
+                                                                   "version"};
 
 bool IsReservedMetadataKey(const std::string& key) {
-  return std::find(std::begin(kReservedMetadataKeys),
-                   std::end(kReservedMetadataKeys),
-                   key) != std::end(kReservedMetadataKeys);
+  return std::find(kReservedMetadataKeys.begin(), kReservedMetadataKeys.end(),
+                   key) != kReservedMetadataKeys.end();
 }
 
 // coerces a variant to a variant name; number variants are undefined

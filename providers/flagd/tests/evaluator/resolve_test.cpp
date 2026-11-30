@@ -130,16 +130,16 @@ TEST_F(ResolveTest, NestedIfBranches) {
     {"==": [{"var": "id"}, "b"]}, {"resolve": ["on", null, [["details", "b"]]]},
     {"resolve": ["off", null, [["details", "else"]]]}
   ]})"_json;
-  for (const auto& [id, variant, details] :
+  for (const auto& [user, variant, details] :
        {std::tuple{"a", "on", "a"}, std::tuple{"b", "on", "b"},
         std::tuple{"c", "off", "else"}}) {
     auto ctx = openfeature::EvaluationContext::Builder()
-                   .WithAttribute("id", id)
+                   .WithAttribute("id", user)
                    .Build();
     auto result = Evaluate(Flags(targeting), ctx);
-    EXPECT_EQ(result->GetVariant(), variant) << id;
+    EXPECT_EQ(result->GetVariant(), variant) << user;
     EXPECT_EQ(MetadataString(result->GetFlagMetadata(), "details"), details)
-        << id;
+        << user;
   }
 }
 
