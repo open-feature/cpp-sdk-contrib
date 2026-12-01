@@ -214,8 +214,10 @@ JsonLogicEvaluator::ResolveAny(std::string_view flag_key, T default_value,
   }
 
   std::optional<std::string> variant;
+  const bool has_targeting =
+      flag_config.contains("targeting") && !flag_config["targeting"].empty();
 
-  if (flag_config.contains("targeting") && !flag_config["targeting"].empty()) {
+  if (has_targeting) {
     nlohmann::json data = ContextToJson(ctx);
     // flagd also injects some special variables
     data["$flagd"] = {
@@ -263,7 +265,9 @@ JsonLogicEvaluator::ResolveAny(std::string_view flag_key, T default_value,
     }
 
     variant_name = flag_config["defaultVariant"];
-    reason = openfeature::Reason::kStatic;
+    // targeting that resolves no variant falls back to the default
+    reason = has_targeting ? openfeature::Reason::kDefault
+                           : openfeature::Reason::kStatic;
   }
 
   const nlohmann::json& variants = flag_config["variants"];
