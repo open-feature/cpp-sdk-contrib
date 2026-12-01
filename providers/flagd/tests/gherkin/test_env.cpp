@@ -67,15 +67,15 @@ absl::StatusOr<std::string> Run(const std::vector<std::string>& args) {
   int status = 0;
   waitpid(pid, &status, 0);
   if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-    return absl::InternalError(absl::StrCat(
-        "'", absl::StrJoin(args, " "), "' failed:\n", output));
+    return absl::InternalError(
+        absl::StrCat("'", absl::StrJoin(args, " "), "' failed:\n", output));
   }
   return output;
 }
 
 std::vector<std::string> Compose(std::vector<std::string> args) {
-  std::vector<std::string> cmd = {"docker", "compose", "-f", g_compose_file,
-                                  "-p", g_project};
+  std::vector<std::string> cmd = {"docker",       "compose", "-f",
+                                  g_compose_file, "-p",      g_project};
   cmd.insert(cmd.end(), args.begin(), args.end());
   return cmd;
 }

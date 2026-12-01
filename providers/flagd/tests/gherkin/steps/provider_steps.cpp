@@ -24,8 +24,7 @@ using openfeature::contrib::flagd::test::TestbedPort;
 
 // Starts flagd with a launchpad config and registers a provider against it.
 void StartProvider(const std::string& launchpad_config) {
-  if (const absl::Status status =
-          Launchpad("start?config=" + launchpad_config);
+  if (const absl::Status status = Launchpad("start?config=" + launchpad_config);
       !status.ok()) {
     FailStep(status.ToString());
     return;

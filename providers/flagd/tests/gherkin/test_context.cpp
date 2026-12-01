@@ -6,7 +6,6 @@
 #include <string>
 #include <utility>
 
-
 namespace openfeature::contrib::flagd::test {
 
 ScopedEnv::~ScopedEnv() { RestoreAll(); }

@@ -251,8 +251,8 @@ JsonLogicEvaluator::ResolveAny(std::string_view flag_key, T default_value,
       return std::make_unique<openfeature::ResolutionDetails<T>>(
           std::move(default_value), openfeature::Reason::kError, "",
           flag_metadata, openfeature::ErrorCode::kParseError,
-          absl::StrCat("flag: ", flag_key, " has invalid targeting: ",
-                       result.status().message()));
+          absl::StrCat("flag: ", flag_key,
+                       " has invalid targeting: ", result.status().message()));
     } else {
       LOG(ERROR) << "JsonLogic evaluation failed for flag " << flag_key << ": "
                  << result.status().message();
