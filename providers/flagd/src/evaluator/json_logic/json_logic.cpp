@@ -84,15 +84,7 @@ absl::StatusOr<nlohmann::json> JsonLogic::Apply(
     auto iter = logic.begin();
     std::string const& operation = iter.key();
 
-    absl::StatusOr<nlohmann::json> operation_result =
-        ApplyOp(operation, iter.value(), data);
-
-    if (!operation_result.ok() &&
-        operation_result.status().code() == absl::StatusCode::kNotFound) {
-      return logic;
-    }
-
-    return operation_result;
+    return ApplyOp(operation, iter.value(), data);
   }
 
   return nlohmann::json();
