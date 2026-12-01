@@ -18,7 +18,6 @@ namespace {
 
 using openfeature::contrib::flagd::test::AsExactInt64;
 using openfeature::contrib::flagd::test::Ctx;
-using openfeature::contrib::flagd::test::EnsureProviderInitialized;
 using openfeature::contrib::flagd::test::ErrorCodeToString;
 using openfeature::contrib::flagd::test::ExpectEq;
 using openfeature::contrib::flagd::test::FailStep;
@@ -51,7 +50,7 @@ using openfeature::contrib::flagd::test::ValueToJson;
     }
     builder.WithAttribute(outer_key, ::openfeature::Value(object));
   }
-  return builder.build();
+  return builder.Build();
 }
 
 // Without this guard a THEN step reached without a WHEN step would assert
@@ -236,11 +235,6 @@ WHEN(TheFlagWasEvaluatedWithDetails, "the flag was evaluated with details") {
     return;
   }
 
-  // Ensure the provider matches `Ctx().scenario.selector` even if an option
-  // step (`Given an option "selector"...`) ran after `Given a stable flagd
-  // provider`.
-  EnsureProviderInitialized();
-
   const ::openfeature::EvaluationContext ctx = BuildEvaluationContext();
   auto client = ::openfeature::OpenFeatureAPI::GetInstance().GetClient();
   if (client == nullptr) {
@@ -361,6 +355,15 @@ THEN(TheErrorCodeShouldBe, "the error-code should be {string}") {
     return;
   }
   const std::string expected = CUKE_ARG(1);
+  if (expected.empty()) {
+    cuke::equal(result->error_code.has_value(), false,
+                "expected no error-code, got '" +
+                    (result->error_code.has_value()
+                         ? ErrorCodeToString(*result->error_code)
+                         : std::string()) +
+                    "'");
+    return;
+  }
   if (!result->error_code.has_value()) {
     FailStep("no error-code was returned, expected '" + expected + "'");
     return;

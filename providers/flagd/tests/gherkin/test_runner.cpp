@@ -1,4 +1,5 @@
 #include <cstdlib>
+#include <iostream>
 #include <cucumber.hpp>
 #include <string>
 #include <string_view>
@@ -89,5 +90,10 @@ int main(int argc, char* argv[]) {
   const cuke::results::test_status status =
       cuke::entry_point(static_cast<int>(argv_c.size()), argv_c.data());
 
+  // cwt-cucumber passes runs with no scenarios (e.g. a mistyped feature path)
+  if (cuke::results::test_results().scenarios_count() == 0) {
+    std::cerr << "no scenarios ran\n";
+    return 1;
+  }
   return status == cuke::results::test_status::passed ? 0 : 1;
 }

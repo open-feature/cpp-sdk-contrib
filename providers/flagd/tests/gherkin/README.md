@@ -4,17 +4,17 @@ Runs the [flagd-testbed](https://github.com/open-feature/flagd-testbed) Gherkin
 suite against the C++ flagd provider, using
 [cwt-cucumber](https://github.com/ThoSe1990/cwt-cucumber) as the runner.
 
-A real `flagd` binary is downloaded by Bazel and started as a subprocess for
-the duration of the run; the tests talk to it over gRPC exactly as a real
-application would.
+Like the other flagd providers, it runs the testbed's `docker-compose.yaml` and
+drives flagd through the testbed's launchpad, so Docker is required. The test
+runs outside the Bazel sandbox for that reason.
 
 ## Running
 
-The target is tagged `manual`, so `bazel test //providers/...` skips it. Run it
-explicitly:
+The test is tagged `e2e`, which `.bazelrc` excludes from a plain
+`bazel test`. Run it with:
 
 ```sh
-bazel test //providers/flagd/tests/gherkin:gherkin_test --test_output=all
+bazel test --config=e2e //providers/flagd/tests/gherkin:gherkin_test --test_output=all
 ```
 
 To run a subset, use the binary directly:
@@ -34,17 +34,12 @@ bazel run //providers/flagd/tests/gherkin:gherkin_bin -- \
 `--tags` and `--name` can also be supplied as `GHERKIN_TAGS` and
 `GHERKIN_NAME`; command-line flags win over the environment.
 
-> [!NOTE]
-> Linux x86_64 only. The `flagd` release archive pinned in `MODULE.bazel` has
-> no other platform, so `target_compatible_with` makes these targets *skip*
-> silently elsewhere rather than fail.
-
 ## Layout
 
 | File | Purpose |
 |---|---|
 | `test_runner.cpp` | `main()`; normalises arguments and calls `cuke::entry_point` |
-| `test_env.{h,cpp}` | Starts/stops flagd, merges the fixture files, resolves runfiles. **Separate target, not built with C++20** — see below |
+| `test_env.{h,cpp}` | Starts/stops the testbed compose stack, calls launchpad, resolves runfiles. **Separate target, not built with C++20** — see below |
 | `test_context.{h,cpp}` | All mutable test state, plus environment save/restore |
 | `steps/flag_steps.cpp` | `a <Type>-flag with key ...` |
 | `steps/context_steps.cpp` | `a context containing ...` |
@@ -97,8 +92,9 @@ undefined reference to absl::status_internal::MakeErrorImpl<5>(
 
 ## Known gaps
 
-These are real provider gaps, not harness bugs. Scenarios covering them fail or
-are excluded on purpose; see the `SUPPORTED_FEATURES` list in `BUILD`.
+These are real provider gaps, not harness bugs. Scenarios covering them are
+excluded on purpose; see `SUPPORTED_FEATURES` and `GHERKIN_EXCLUDED_TAGS` in
+`BUILD`.
 
 | Gap | Effect |
 |---|---|
@@ -106,8 +102,9 @@ are excluded on purpose; see the `SUPPORTED_FEATURES` list in `BUILD`.
 | No file/offline resolver (TODO #20) | `FlagdProvider` calls `LOG(FATAL)` when `offlineFlagSourcePath` is set, which would abort the whole run |
 | No provider events | `connection.feature`, `events.feature` excluded |
 | No sync-metadata enrichment | `contextEnrichment.feature`, `sync-payload.feature` excluded |
-| No `resolver` / `cache` / `maxCacheSize` in `FlagdProviderConfig` | Those `config.feature` scenarios report as not-implemented |
-| `edge-case-flags.json`, `custom-ops.json` rejected by FlagSync (TODO #129) | Fixtures skipped; dependent scenarios fail |
+| No `resolver` in `FlagdProviderConfig` | `resolver` and RPC default port expectations are no-ops until the RPC resolver exists |
+| No `cache` / `maxCacheSize` in `FlagdProviderConfig` | Those `config.feature` scenarios report as not-implemented |
+| Other gaps | Excluded via `GHERKIN_EXCLUDED_TAGS` |
 
 Steps deliberately fail rather than pass when they cannot verify something. A
 step that recognises none of its inputs runs zero assertions, and reporting

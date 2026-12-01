@@ -49,10 +49,6 @@ std::string FlagTypeToString(FlagType type);
 void RecordEvaluationDetails(
     const openfeature::GeneralFlagEvaluationDetails& details);
 
-// Ensures a FlagdProvider matching the current `Ctx().scenario.selector` is
-// registered with OpenFeatureAPI.
-void EnsureProviderInitialized();
-
 openfeature::Value JsonToValue(const nlohmann::json& json_val);
 nlohmann::json ValueToJson(const openfeature::Value& val);
 

@@ -1,3 +1,4 @@
+#include <nlohmann/json.hpp>
 #include <string>
 
 #include "defines.hpp"   // for GIVEN
@@ -10,13 +11,15 @@ namespace {
 
 using openfeature::contrib::flagd::test::Ctx;
 using openfeature::contrib::flagd::test::FailStep;
+using openfeature::contrib::flagd::test::JsonToValue;
 using openfeature::contrib::flagd::test::ParseBool;
 using openfeature::contrib::flagd::test::ParseDouble;
 using openfeature::contrib::flagd::test::ParseInt64;
 
 void AddContextAttribute(const std::string& key, const std::string& type,
                          const std::string& value) {
-  if (key == "targetingKey") {
+  // non-string targeting keys go in as plain attributes so they keep their type
+  if (key == "targetingKey" && type == "String") {
     Ctx().scenario.targeting_key = value;
     return;
   }
@@ -45,6 +48,15 @@ void AddContextAttribute(const std::string& key, const std::string& type,
       FailStep("context attribute '" + key + "' is not a valid Float: '" +
                value + "'");
     }
+  } else if (type == "Object") {
+    const nlohmann::json parsed =
+        nlohmann::json::parse(value, nullptr, /*allow_exceptions=*/false);
+    if (parsed.is_object()) {
+      attributes[key] = JsonToValue(parsed);
+    } else {
+      FailStep("context attribute '" + key + "' is not a valid Object: '" +
+               value + "'");
+    }
   } else {
     FailStep("unsupported context attribute type '" + type + "' for key '" +
              key + "'");
@@ -52,6 +64,21 @@ void AddContextAttribute(const std::string& key, const std::string& type,
 }
 
 }  // namespace
+
+// JSON objects contain quotes, which {string} can't match
+CUSTOM_PARAMETER(QuotedJsonObject, "{json object}", R"lit("(\{.*\})")lit",
+                 "a quoted JSON object") {
+  std::string json = CUKE_PARAM_ARG(1);
+  return json;
+}
+
+GIVEN(AContextContainingKeyObjectValue,
+      "a context containing a key {string}, with type \"Object\" and with "
+      "value {json object}") {
+  const std::string key = CUKE_ARG(1);
+  const std::string json = CUKE_ARG(2);
+  AddContextAttribute(key, "Object", json);
+}
 
 GIVEN(AContextContainingKeyTypeValue,
       "a context containing a key {string}, with type {string} and with value "

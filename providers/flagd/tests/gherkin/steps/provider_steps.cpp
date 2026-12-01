@@ -1,60 +1,57 @@
 #include <memory>
 #include <string>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "defines.hpp"  // for GIVEN
 #include "flagd/configuration.h"
 #include "flagd/provider.h"
 #include "get_args.hpp"  // for CUKE_ARG
 #include "openfeature/openfeature_api.h"
+#include "openfeature/provider_status.h"
 #include "providers/flagd/tests/gherkin/steps/step_utils.h"
 #include "providers/flagd/tests/gherkin/test_context.h"
 #include "providers/flagd/tests/gherkin/test_env.h"
 
-namespace openfeature::contrib::flagd::test {
+namespace {
 
-void EnsureProviderInitialized() {
-  auto& persistent = Ctx().persistent;
-  const std::string& selector = Ctx().scenario.selector;
+using openfeature::contrib::flagd::test::Ctx;
+using openfeature::contrib::flagd::test::FailStep;
+using openfeature::contrib::flagd::test::kFlagdSyncPort;
+using openfeature::contrib::flagd::test::Launchpad;
+using openfeature::contrib::flagd::test::TestbedLogTail;
+using openfeature::contrib::flagd::test::TestbedPort;
 
-  // Reuse the provider when nothing about it would change; building one costs
-  // a gRPC connection and a full sync handshake.
-  if (persistent.provider_registered && persistent.provider != nullptr &&
-      persistent.provider_selector == selector) {
+// Starts flagd with a launchpad config and registers a provider against it.
+void StartProvider(const std::string& launchpad_config) {
+  if (const absl::Status status =
+          Launchpad("start?config=" + launchpad_config);
+      !status.ok()) {
+    FailStep(status.ToString());
     return;
   }
-
-  // Only probe gRPC readiness when the first provider is registered; if a
-  // provider was already registered in this test run, flagd is already ready.
-  if (!persistent.provider_registered && !WaitForGrpcReady(FlagdSyncTarget())) {
-    FailStep("flagd sync service is not reachable on " + FlagdSyncTarget() +
-             "\nlast lines of the flagd log:\n" + GlobalFlagdLogTail());
+  const absl::StatusOr<int> port = TestbedPort(kFlagdSyncPort);
+  if (!port.ok()) {
+    FailStep(port.status().ToString());
     return;
   }
 
   ::flagd::FlagdProviderConfig config;
   config.SetHost("localhost");
-  config.SetPort(kFlagdSyncPort);
+  config.SetPort(*port);
   config.SetDeadlineMs(5000);
-  if (!selector.empty()) {
-    config.SetSelector(selector);
+  if (!Ctx().scenario.selector.empty()) {
+    config.SetSelector(Ctx().scenario.selector);
   }
 
-  auto provider = std::make_shared<::flagd::FlagdProvider>(config);
-  ::openfeature::OpenFeatureAPI::GetInstance().SetProviderAndWait(provider);
-
-  // Cache only after the API accepts the provider; caching earlier would let
-  // later scenarios reuse a provider that was never registered.
-  persistent.provider = std::move(provider);
-  persistent.provider_selector = selector;
-  persistent.provider_registered = true;
+  auto& api = ::openfeature::OpenFeatureAPI::GetInstance();
+  api.SetProviderAndWait(std::make_shared<::flagd::FlagdProvider>(config));
+  // SetProviderAndWait doesn't report init failures
+  if (api.GetProviderStatus() != ::openfeature::ProviderStatus::kReady) {
+    FailStep("provider did not become ready\nlast lines of the flagd log:\n" +
+             TestbedLogTail());
+  }
 }
-
-}  // namespace openfeature::contrib::flagd::test
-
-namespace {
-
-using openfeature::contrib::flagd::test::Ctx;
-using openfeature::contrib::flagd::test::EnsureProviderInitialized;
 
 }  // namespace
 
@@ -69,11 +66,9 @@ GIVEN(AnOptionOfTypeWithValue,
 }
 
 GIVEN(AStableFlagdProvider, "a stable flagd provider") {
-  EnsureProviderInitialized();
+  StartProvider("default");
 }
 
 GIVEN(AMetadataFlagdProvider, "a metadata flagd provider") {
-  EnsureProviderInitialized();
+  StartProvider("metadata");
 }
-
-GIVEN(AnEvaluator, "an evaluator") { EnsureProviderInitialized(); }

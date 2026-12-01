@@ -5,7 +5,6 @@ bazel_dep(name = "rules_python", version = "2.5.1")
 bazel_dep(name = "rules_proto", version = "7.1.0")
 bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
 bazel_dep(name = "abseil-cpp", version = "20260817.0")
-bazel_dep(name = "platforms", version = "0.0.10")
 bazel_dep(name = "openfeature_cpp_sdk")
 git_override(
     module_name = "openfeature_cpp_sdk",
@@ -62,14 +61,5 @@ git_repository(
     name = "flagd_testbed",
     build_file = "//providers/flagd:flagd_testbed.BUILD",
     remote = "https://github.com/open-feature/flagd-testbed.git",
-    tag = "v3.8.0",
-)
-
-http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
-
-http_archive(
-    name = "flagd_binary",
-    build_file_content = 'exports_files(["flagd_linux_x86_64"]) \nalias(name = "flagd", actual = "flagd_linux_x86_64", visibility = ["//visibility:public"])',
-    integrity = "sha256-mvJrkOJgbRKLphEoL4trq1x3K2lY8QULF+AZP91Vusk=",
-    urls = ["https://github.com/open-feature/flagd/releases/download/flagd%2Fv0.15.5/flagd_0.15.5_Linux_x86_64.tar.gz"],
+    tag = "v3.11.0",
 )

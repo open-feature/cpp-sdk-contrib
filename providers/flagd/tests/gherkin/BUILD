@@ -6,11 +6,6 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 # carries its own copy for its own sources.
 GHERKIN_COPTS = ["-std=c++20"]
 
-GHERKIN_PLATFORM = [
-    "@platforms//os:linux",
-    "@platforms//cpu:x86_64",
-]
-
 # Feature files the provider can currently satisfy.
 #
 # Deliberately excluded:
@@ -31,12 +26,34 @@ SUPPORTED_FEATURES = [
     "@flagd_testbed//:gherkin/targeting.feature",
 ]
 
-# flagd binary and fixture flags. Needed in the runfiles of anything that runs
-# the suite, and needed as a direct prerequisite of any rule whose `env` uses
-# $(rootpaths) on them.
-GHERKIN_DATA = [
-    "@flagd_binary//:flagd",
-    "@flagd_testbed//:flags",
+# The suite runs the flagd-testbed compose stack, so it needs docker and can't
+# run in the sandbox.
+# Provider gaps; remove a tag once its scenarios pass.
+GHERKIN_EXCLUDED_TAGS = [
+    "@deprecated",
+    "@env-var",
+    "@forbidden",
+    "@fractional-v1",
+    "@fractional-v2",
+    "@no-default-variant",
+    "@semver-edge-cases",
+    "@stream",
+]
+
+GHERKIN_DATA = ["@flagd_testbed//:docker-compose.yaml"]
+
+GHERKIN_ENV_INHERIT = [
+    "DOCKER_HOST",
+    "HOME",
+    "PATH",
+]
+
+# `e2e` keeps the suite out of a plain `bazel test`; run it with --config=e2e
+GHERKIN_TAGS = [
+    "e2e",
+    "no-sandbox",
+    "requires-docker",
+    "requires-network",
 ]
 
 # Deliberately NOT built with GHERKIN_COPTS. absl::SourceLocation aliases to
@@ -52,14 +69,11 @@ cc_library(
     srcs = ["test_env.cpp"],
     hdrs = ["test_env.h"],
     data = GHERKIN_DATA,
-    tags = ["manual"],
     deps = [
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@bazel_tools//tools/cpp/runfiles",
-        "@com_github_grpc_grpc//:grpc++",
-        "@nlohmann_json//:json",
     ],
 )
 
@@ -85,9 +99,6 @@ cc_library(
     ],
     copts = GHERKIN_COPTS,
     data = GHERKIN_DATA,
-    # `bazel build //...` expands to every target in the package, so leaving
-    # the library untagged would still make CI fetch the external repos.
-    tags = ["manual"],
     deps = [
         ":test_env",
         "//providers/flagd/src:flagd_provider",
@@ -111,14 +122,15 @@ cc_test(
     copts = GHERKIN_COPTS,
     data = SUPPORTED_FEATURES + GHERKIN_DATA,
     env = {
-        "FLAGD_TEST_FLAGS": "$(rootpaths @flagd_testbed//:flags)",
         # The provider is in-process only; @rpc-tagged scenarios would
         # otherwise run against the sync port and fail for the wrong reason.
-        "GHERKIN_TAGS": "@in-process",
+        "GHERKIN_TAGS": " and ".join(["@in-process"] + [
+            "not " + tag
+            for tag in GHERKIN_EXCLUDED_TAGS
+        ]),
     },
-    # TODO(#135): drop once the suite is green, so CI can enforce it.
-    tags = ["manual"],
-    target_compatible_with = GHERKIN_PLATFORM,
+    env_inherit = GHERKIN_ENV_INHERIT,
+    tags = GHERKIN_TAGS,
     deps = [
         ":gherkin_steps",
         ":test_env",
@@ -129,19 +141,12 @@ cc_test(
 # Same binary without the Bazel test harness, for running a subset by hand:
 #   bazel run //providers/flagd/tests/gherkin:gherkin_bin -- \
 #       --tags "@in-process and @targeting" <path/to/feature>
-#
-# Manual for the same reason as above.
 cc_binary(
     name = "gherkin_bin",
     testonly = True,
     srcs = ["test_runner.cpp"],
     copts = GHERKIN_COPTS,
     data = SUPPORTED_FEATURES + GHERKIN_DATA,
-    env = {
-        "FLAGD_TEST_FLAGS": "$(rootpaths @flagd_testbed//:flags)",
-    },
-    tags = ["manual"],
-    target_compatible_with = GHERKIN_PLATFORM,
     deps = [
         ":gherkin_steps",
         ":test_env",

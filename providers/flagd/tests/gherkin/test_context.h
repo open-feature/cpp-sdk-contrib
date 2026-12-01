@@ -3,12 +3,10 @@
 
 #include <any>
 #include <map>
-#include <memory>
 #include <optional>
 #include <string>
 
 #include "flagd/configuration.h"
-#include "flagd/provider.h"
 #include "openfeature/error_code.h"
 #include "openfeature/flag_metadata.h"
 #include "openfeature/reason.h"
@@ -75,29 +73,14 @@ struct ScenarioState {
   ScopedEnv env;
 };
 
-// Kept alive across scenarios so each one does not pay for a fresh gRPC
-// connection and provider handshake.
-struct PersistentState {
-  std::shared_ptr<::flagd::FlagdProvider> provider;
-  // A scenario asking for a different selector forces a rebuild.
-  std::string provider_selector;
-  bool provider_registered = false;
-};
-
 struct TestContext {
   ScenarioState scenario;
-  PersistentState persistent;
 };
 
 TestContext& Ctx();
 
-// Restores the environment and clears per-scenario state. Persistent state
-// (the cached provider) deliberately survives.
+// Restores the environment and clears per-scenario state.
 void ResetScenarioState();
-
-// Shuts down OpenFeatureAPI and releases the cached provider before the
-// underlying flagd subprocess is stopped.
-void ShutdownPersistentProvider();
 
 }  // namespace openfeature::contrib::flagd::test
 

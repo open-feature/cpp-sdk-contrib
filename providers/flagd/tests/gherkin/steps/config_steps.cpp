@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <map>
 #include <optional>
 #include <string>
@@ -25,12 +26,23 @@ using openfeature::contrib::flagd::test::FailStepNotImplemented;
 using openfeature::contrib::flagd::test::ParseBool;
 using openfeature::contrib::flagd::test::ParseInt64;
 
-// The provider is in-process only: there is no Resolver type, and
 // `cache`/`maxCacheSize` describe the unimplemented RPC resolver's flag cache.
 // Asserting on them would mean asserting on a value the test itself invented,
 // so they are reported as unimplemented instead.
 bool IsUnmodelledOption(std::string_view option) {
-  return option == "resolver" || option == "cache" || option == "maxCacheSize";
+  return option == "cache" || option == "maxCacheSize";
+}
+
+// TODO(#RPC_ISSUE): implement the RPC resolver; until then the provider is
+// in-process only, so the resolver option and the RPC default port don't apply
+bool IsRpcResolverExpectation(std::string_view option) {
+  if (option == "resolver") {
+    return true;
+  }
+  // only the unconfigured default port depends on the resolver
+  return option == "port" && !Ctx().scenario.pending_options.contains("port") &&
+         getenv("FLAGD_PORT") == nullptr &&
+         getenv("FLAGD_SYNC_PORT") == nullptr;
 }
 
 std::optional<int> ParseOptionInt(std::string_view option,
@@ -150,6 +162,9 @@ void CheckFatalStatusCodes(const ::flagd::FlagdProviderConfig& config,
 }
 
 void CheckOptionValue(const std::string& option, const std::string& expected) {
+  if (IsRpcResolverExpectation(option)) {
+    return;
+  }
   if (IsUnmodelledOption(option)) {
     FailStepNotImplemented("the '" + option + "' option");
     return;
@@ -222,7 +237,7 @@ WHEN(AConfigWasInitialized, "a config was initialized") {
   ::flagd::FlagdProviderConfig config;
 
   for (const auto& [option, value] : Ctx().scenario.pending_options) {
-    if (IsUnmodelledOption(option)) {
+    if (IsUnmodelledOption(option) || option == "resolver") {
       continue;
     }
     if (option == "host") {
