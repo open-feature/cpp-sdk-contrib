@@ -33,7 +33,7 @@ bool IsUnmodelledOption(std::string_view option) {
   return option == "cache" || option == "maxCacheSize";
 }
 
-// TODO(#RPC_ISSUE): implement the RPC resolver; until then the provider is
+// TODO(#166): implement the RPC resolver; until then the provider is
 // in-process only, so the resolver option and the RPC default port don't apply
 bool IsRpcResolverExpectation(std::string_view option) {
   if (option == "resolver") {
