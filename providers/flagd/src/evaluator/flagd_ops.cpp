@@ -579,6 +579,7 @@ absl::StatusOr<nlohmann::json> Resolve(const json_logic::JsonLogic& eval,
 
   nlohmann::json result = {
       {"variant", *variant}, {"reason", reason}, {"metadata", *metadata}};
+  // ops return JSON; binary can't come from config text, so it marks a result
   return nlohmann::json::binary(nlohmann::json::to_cbor(result),
                                 kResolveSubtype);
 }
