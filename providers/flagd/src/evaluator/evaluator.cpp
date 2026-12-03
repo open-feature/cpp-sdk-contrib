@@ -132,23 +132,12 @@ void EnrichMetadata(openfeature::FlagMetadata& metadata,
 }
 
 // binary is reserved for resolve results, so context can't forge one
-nlohmann::json WithoutBinary(const nlohmann::json& json) {
-  if (json.is_binary()) return nullptr;
-  if (json.is_object()) {
-    nlohmann::json obj = nlohmann::json::object();
-    for (const auto& [key, value] : json.items()) {
-      obj[key] = WithoutBinary(value);
-    }
-    return obj;
+void StripBinary(nlohmann::json& json) {
+  if (json.is_binary()) {
+    json = nullptr;
+  } else if (json.is_structured()) {
+    for (nlohmann::json& item : json) StripBinary(item);
   }
-  if (json.is_array()) {
-    nlohmann::json arr = nlohmann::json::array();
-    for (const auto& item : json) {
-      arr.push_back(WithoutBinary(item));
-    }
-    return arr;
-  }
-  return json;
 }
 
 // Reason is a closed enum, so non-standard reasons keep the default reason
@@ -187,7 +176,8 @@ nlohmann::json ContextToJson(const openfeature::EvaluationContext& ctx) {
     } else if (const auto* of_val = std::any_cast<openfeature::Value>(&value)) {
       json[key] = ValueToJson(*of_val);
     } else if (const auto* json_val = std::any_cast<nlohmann::json>(&value)) {
-      json[key] = WithoutBinary(*json_val);
+      json[key] = *json_val;
+      StripBinary(json[key]);
     } else {
       LOG(WARNING) << "Unsupported attribute type for key: " << key;
     }
@@ -270,7 +260,7 @@ JsonLogicEvaluator::ResolveAny(std::string_view flag_key, T default_value,
       resolved = DecodeResolveResult(result.value());
       if (resolved.has_value()) {
         // a null variant falls back exactly like a plain null result
-        variant = resolved->variant;
+        variant = std::move(resolved->variant);
         EnrichMetadata(flag_metadata, resolved->metadata);
       } else if (result.value().is_string()) {
         variant = result.value().get<std::string>();
@@ -292,35 +282,33 @@ JsonLogicEvaluator::ResolveAny(std::string_view flag_key, T default_value,
     }
   }
 
-  openfeature::Reason reason;
-  std::string variant_name;
-  if (variant.has_value()) {
-    variant_name = std::move(*variant);
-    reason = openfeature::Reason::kTargetingMatch;
-  } else {
-    // targeting that returned null reports DEFAULT; no targeting is STATIC
-    reason = has_targeting ? openfeature::Reason::kDefault
-                           : openfeature::Reason::kStatic;
-    if (!flag_config.value("defaultVariant", nlohmann::json()).is_null()) {
-      variant_name = flag_config["defaultVariant"];
+  openfeature::Reason reason = openfeature::Reason::kTargetingMatch;
+  if (!variant.has_value()) {
+    auto default_it = flag_config.find("defaultVariant");
+    if (default_it != flag_config.end() && !default_it->is_null()) {
+      variant = default_it->get<std::string>();
     }
+    // a null targeting result or a missing default variant reports DEFAULT
+    reason = has_targeting || !variant.has_value()
+                 ? openfeature::Reason::kDefault
+                 : openfeature::Reason::kStatic;
   }
 
   // a resolve reason replaces the reason the plain result would report
   if (resolved.has_value() && resolved->reason.has_value()) {
+    // custom reasons need open-feature/cpp-sdk#161; keep the plain reason
     std::optional<openfeature::Reason> rule_reason =
         ReasonFromString(*resolved->reason);
     if (rule_reason.has_value()) reason = *rule_reason;
   }
 
   // no variant means no value; reasons only affect telemetry and side effects
-  if (variant_name.empty()) {
+  if (!variant.has_value()) {
     return std::make_unique<openfeature::ResolutionDetails<T>>(
-        std::move(default_value),
-        reason == openfeature::Reason::kStatic ? openfeature::Reason::kDefault
-                                               : reason,
-        "", flag_metadata, std::nullopt, std::nullopt);
+        std::move(default_value), reason, "", flag_metadata, std::nullopt,
+        std::nullopt);
   }
+  std::string variant_name = std::move(*variant);
 
   const nlohmann::json& variants = flag_config["variants"];
 
