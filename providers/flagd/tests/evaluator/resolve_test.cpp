@@ -199,6 +199,16 @@ TEST_F(ResolveTest, MissingVariantFailsLikePlainString) {
   EXPECT_EQ(result->GetErrorCode(), openfeature::ErrorCode::kGeneral);
 }
 
+TEST_F(ResolveTest, EmptyVariantFailsLikePlainString) {
+  for (const auto& targeting :
+       {R"({"resolve": [""]})"_json, R"({"if": [true, ""]})"_json}) {
+    auto result = Evaluate(Flags(targeting));
+    EXPECT_EQ(result->GetValue(), "code-default") << targeting;
+    EXPECT_EQ(result->GetErrorCode(), openfeature::ErrorCode::kGeneral)
+        << targeting;
+  }
+}
+
 TEST_F(ResolveTest, NonFiniteMetadataFallsBackToDefaultVariant) {
   auto result = Evaluate(
       Flags(R"({"resolve": ["on", null, [["n", {"/": [1, 0]}]]]})"_json));
@@ -270,6 +280,19 @@ TEST_F(ResolveTest, NullVariantWithoutDefaultVariant) {
   EXPECT_EQ(result->GetVariant(), "");
   EXPECT_EQ(result->GetReason(), openfeature::Reason::kDefault);
   EXPECT_FALSE(result->GetErrorCode().has_value());
+}
+
+TEST_F(ResolveTest, NullVariantWithoutDefaultVariantAndStaticReason) {
+  auto result = Evaluate(Flags(R"({"resolve": [null, "STATIC"]})"_json, ""));
+  EXPECT_EQ(result->GetValue(), "code-default");
+  EXPECT_EQ(result->GetReason(), openfeature::Reason::kStatic);
+  EXPECT_FALSE(result->GetErrorCode().has_value());
+}
+
+TEST_F(ResolveTest, NoTargetingWithoutDefaultVariantReportsDefault) {
+  auto result = Evaluate(Flags(nlohmann::json::object(), ""));
+  EXPECT_EQ(result->GetValue(), "code-default");
+  EXPECT_EQ(result->GetReason(), openfeature::Reason::kDefault);
 }
 
 TEST_F(ResolveTest, NullVariantWithoutDefaultVariantAndCustomReason) {

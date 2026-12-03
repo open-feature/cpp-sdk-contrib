@@ -517,11 +517,13 @@ absl::StatusOr<nlohmann::json> Fractional(const json_logic::JsonLogic& eval,
 
 namespace {
 
+const nlohmann::json kNull;
+
 // metadata keys owned by flag set metadata
 constexpr std::array<std::string_view, 2> kReservedMetadataKeys = {"flagSetId",
                                                                    "version"};
 
-bool IsReservedMetadataKey(const std::string& key) {
+bool IsReservedMetadataKey(std::string_view key) {
   return std::find(kReservedMetadataKeys.begin(), kReservedMetadataKeys.end(),
                    key) != kReservedMetadataKeys.end();
 }
@@ -549,7 +551,7 @@ std::optional<nlohmann::json> ResolveMetadata(const nlohmann::json& pairs) {
     bool valid = value.is_string() || value.is_boolean() ||
                  (value.is_number() && std::isfinite(value.get<double>()));
     if (!valid) return std::nullopt;
-    const std::string key = pair[0].get<std::string>();
+    const auto& key = pair[0].get_ref<const std::string&>();
     if (!IsReservedMetadataKey(key)) metadata[key] = value;
   }
   return metadata;
@@ -570,15 +572,16 @@ absl::StatusOr<nlohmann::json> Resolve(const json_logic::JsonLogic& eval,
   std::optional<nlohmann::json> variant = ResolveVariant((*args)[0]);
   if (!variant) return nlohmann::json();
 
-  nlohmann::json reason = args->size() > 1 ? (*args)[1] : nlohmann::json();
+  const nlohmann::json& reason = args->size() > 1 ? (*args)[1] : kNull;
   if (!reason.is_null() && !reason.is_string()) return nlohmann::json();
 
   std::optional<nlohmann::json> metadata =
-      ResolveMetadata(args->size() > 2 ? (*args)[2] : nlohmann::json());
+      ResolveMetadata(args->size() > 2 ? (*args)[2] : kNull);
   if (!metadata) return nlohmann::json();
 
-  nlohmann::json result = {
-      {"variant", *variant}, {"reason", reason}, {"metadata", *metadata}};
+  nlohmann::json result = {{"variant", std::move(*variant)},
+                           {"reason", reason},
+                           {"metadata", std::move(*metadata)}};
   // ops return JSON; binary can't come from config text, so it marks a result
   return nlohmann::json::binary(nlohmann::json::to_cbor(result),
                                 kResolveSubtype);
@@ -596,12 +599,18 @@ std::optional<ResolveResult> DecodeResolveResult(const nlohmann::json& value) {
   if (decoded.is_discarded() || !decoded.is_object()) return std::nullopt;
 
   ResolveResult result;
-  const nlohmann::json& variant = decoded.value("variant", nlohmann::json());
-  if (variant.is_string()) result.variant = variant.get<std::string>();
-  const nlohmann::json& reason = decoded.value("reason", nlohmann::json());
-  if (reason.is_string()) result.reason = reason.get<std::string>();
-  nlohmann::json metadata = decoded.value("metadata", nlohmann::json());
-  if (metadata.is_object()) result.metadata = std::move(metadata);
+  if (auto it = decoded.find("variant");
+      it != decoded.end() && it->is_string()) {
+    result.variant = std::move(it->get_ref<std::string&>());
+  }
+  if (auto it = decoded.find("reason");
+      it != decoded.end() && it->is_string()) {
+    result.reason = std::move(it->get_ref<std::string&>());
+  }
+  if (auto it = decoded.find("metadata");
+      it != decoded.end() && it->is_object()) {
+    result.metadata = std::move(*it);
+  }
   return result;
 }
 
