@@ -32,7 +32,7 @@ git_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:git.bzl", "g
 git_repository(
     name = "flagd_schemas",
     build_file = "//providers/flagd:flagd_schemas.BUILD",
-    commit = "3aecf63cd7fc852112fc21b859e29971108d9992",
+    commit = "5d7e45770bf8f57fde3adcc1c10fd255bb3997be",
     remote = "https://github.com/open-feature/flagd-schemas.git",
 )
 
