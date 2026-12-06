@@ -1,10 +1,14 @@
 #ifndef CPP_SDK_FLAGD_SYNC_FILE_SYNC_H_
 #define CPP_SDK_FLAGD_SYNC_FILE_SYNC_H_
 
+#include <chrono>
+#include <condition_variable>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <thread>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -23,7 +27,15 @@ namespace flagd {
 // the path is empty, the file does not exist, is not a regular file, cannot
 // be read, does not have a ".json" extension, is empty, is not valid JSON or
 // does not pass flag configuration validation. On failure no flags are
-// stored.
+// stored and the file is not watched.
+//
+// After a successful Init() a background thread polls the file every
+// FlagdProviderConfig::GetOfflinePollIntervalMs() milliseconds and reloads it
+// when its modification time is newer than the last one seen. A reload that
+// fails keeps the last successfully loaded flags. If the file disappears, the
+// watcher retries for a short window (to tolerate non-atomic replacements)
+// and then stops watching; any other error accessing the file also stops the
+// watcher. Both match the behaviour of the Go flagd provider.
 class FileSync final : public FlagSync {
  public:
   explicit FileSync(const FlagdProviderConfig& config);
@@ -43,15 +55,48 @@ class FileSync final : public FlagSync {
     std::shared_ptr<const nlohmann::json> current_flags;
   };
 
+  // File attributes used to detect changes.
+  struct FileInfo {
+    std::filesystem::file_time_type modification_time;
+    std::filesystem::perms permissions;
+  };
+
   // Reads, parses and validates the file and, on success, replaces the stored
   // flags. On failure the previously stored flags are left untouched.
   absl::StatusOr<LoadResult> LoadFile();
 
+  // Returns the attributes of the file, or an error if it cannot be accessed
+  // (kNotFound if it does not exist).
+  absl::StatusOr<FileInfo> StatFile() const;
+
+  // Loads the file from the watcher thread and logs the outcome.
+  void Reload();
+
+  // Main loop of the watcher thread.
+  void Watch();
+
+  // Waits for `duration` or until shutdown is requested. Returns true if
+  // shutdown was requested.
+  bool WaitForShutdown(std::chrono::milliseconds duration);
+
+  // Called when the watched file has disappeared. Retries StatFile() a few
+  // times to tolerate a non-atomic replacement (delete then recreate).
+  // Returns the attributes of the file if it reappeared, or the last error.
+  // Returns a kCancelled status if shutdown was requested while waiting.
+  absl::StatusOr<FileInfo> WaitForFileToReappear();
+
   const std::string path_;
+  const std::chrono::milliseconds poll_interval_;
+
+  // Only accessed by Init() before the watcher thread starts, and by the
+  // watcher thread afterwards.
+  FileInfo last_file_info_{};
 
   std::mutex lifecycle_mutex_;
+  std::condition_variable lifecycle_cv_;
   bool initialized_ = false;
   bool shutdown_ = false;
+  std::thread watcher_;
 };
 
 }  // namespace flagd

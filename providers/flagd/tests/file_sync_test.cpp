@@ -3,12 +3,14 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
@@ -30,6 +32,17 @@ constexpr std::string_view kValidConfig = R"({
     }
   },
   "metadata": {"version": "1"}
+})";
+
+constexpr std::string_view kUpdatedConfig = R"({
+  "flags": {
+    "my-flag": {
+      "state": "ENABLED",
+      "variants": {"on": true, "off": false},
+      "defaultVariant": "off"
+    }
+  },
+  "metadata": {"version": "2"}
 })";
 
 class FileSyncTest : public ::testing::Test {
@@ -77,7 +90,62 @@ class FileSyncTest : public ::testing::Test {
     return sync.Init(openfeature::EvaluationContext::Builder().Build());
   }
 
+  // A configuration that polls the file frequently, for watcher tests.
+  static FlagdProviderConfig WatchConfigFor(const std::string& path) {
+    FlagdProviderConfig config = ConfigFor(path);
+    config.SetOfflinePollIntervalMs(kPollIntervalMs);
+    return config;
+  }
+
+  // Writes `content` to `name` and gives it a modification time newer than
+  // any set before, independent of the file system timestamp resolution.
+  std::string WriteNewerFile(std::string_view name, std::string_view content) {
+    std::string path = WriteFile(name, content);
+    SetModificationTime(path, ++mtime_offset_seconds_);
+    return path;
+  }
+
+  static void SetModificationTime(const std::string& path, int offset_seconds) {
+    std::filesystem::last_write_time(
+        path, std::filesystem::file_time_type::clock::now() +
+                  std::chrono::seconds(offset_seconds));
+  }
+
+  // Atomically replaces `path` with `content`, giving the new file the
+  // modification time `mtime`, so the watcher never observes an intermediate
+  // modification time.
+  void ReplaceFile(const std::string& path, std::string_view content,
+                   std::filesystem::file_time_type mtime) {
+    std::string tmp = WriteFile("replacement.tmp", content);
+    std::filesystem::last_write_time(tmp, mtime);
+    std::filesystem::rename(tmp, path);
+  }
+
+  static std::string DefaultVariantOf(const FileSync& sync,
+                                      const std::string& flag) {
+    std::shared_ptr<const nlohmann::json> flags = sync.GetFlags();
+    auto flag_it = flags->find(flag);
+    if (flag_it == flags->end()) return "";
+    return flag_it->value("defaultVariant", "");
+  }
+
+  // Polls `predicate` until it returns true or `timeout` elapses.
+  template <typename Predicate>
+  static bool WaitUntil(
+      Predicate predicate,
+      std::chrono::milliseconds timeout = std::chrono::milliseconds(5000)) {
+    auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+      if (predicate()) return true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return predicate();
+  }
+
+  static constexpr int kPollIntervalMs = 50;
+
   std::filesystem::path dir_;
+  int mtime_offset_seconds_ = 0;
 };
 
 TEST_F(FileSyncTest, InitLoadsValidFile) {
@@ -270,6 +338,211 @@ TEST_F(FileSyncTest, ShutdownIsIdempotent) {
 
   EXPECT_TRUE(sync.Shutdown().ok());
   EXPECT_TRUE(sync.Shutdown().ok());
+}
+
+TEST_F(FileSyncTest, FailedInitDoesNotWatchFile) {
+  std::string path = WriteFile("flags.json", "{not json");
+  FileSync sync(WatchConfigFor(path));
+  ASSERT_FALSE(InitSync(sync).ok());
+
+  WriteNewerFile("flags.json", kValidConfig);
+  std::this_thread::sleep_for(std::chrono::milliseconds(10 * kPollIntervalMs));
+
+  EXPECT_TRUE(sync.GetFlags()->empty());
+}
+
+TEST_F(FileSyncTest, ReloadsWhenModificationTimeIsNewer) {
+  FileSync sync(WatchConfigFor(WriteNewerFile("flags.json", kValidConfig)));
+  ASSERT_TRUE(InitSync(sync).ok());
+  ASSERT_EQ(DefaultVariantOf(sync, "my-flag"), "on");
+
+  WriteNewerFile("flags.json", kUpdatedConfig);
+
+  EXPECT_TRUE(
+      WaitUntil([&] { return DefaultVariantOf(sync, "my-flag") == "off"; }));
+  EXPECT_EQ((*sync.GetMetadata())["version"], "2");
+}
+
+TEST_F(FileSyncTest, DoesNotReloadWhenModificationTimeIsUnchanged) {
+  std::string path = WriteNewerFile("flags.json", kValidConfig);
+  FileSync sync(WatchConfigFor(path));
+  ASSERT_TRUE(InitSync(sync).ok());
+
+  ReplaceFile(path, kUpdatedConfig, std::filesystem::last_write_time(path));
+  std::this_thread::sleep_for(std::chrono::milliseconds(10 * kPollIntervalMs));
+
+  EXPECT_EQ(DefaultVariantOf(sync, "my-flag"), "on");
+}
+
+TEST_F(FileSyncTest, DoesNotReloadWhenModificationTimeMovesBackwards) {
+  std::string path = WriteNewerFile("flags.json", kValidConfig);
+  FileSync sync(WatchConfigFor(path));
+  ASSERT_TRUE(InitSync(sync).ok());
+
+  ReplaceFile(path, kUpdatedConfig,
+              std::filesystem::last_write_time(path) - std::chrono::hours(1));
+  std::this_thread::sleep_for(std::chrono::milliseconds(10 * kPollIntervalMs));
+
+  EXPECT_EQ(DefaultVariantOf(sync, "my-flag"), "on");
+}
+
+TEST_F(FileSyncTest, DoesNotReloadOnPermissionOnlyChange) {
+  std::string path = WriteNewerFile("flags.json", kValidConfig);
+  FileSync sync(WatchConfigFor(path));
+  ASSERT_TRUE(InitSync(sync).ok());
+
+  ReplaceFile(path, kUpdatedConfig, std::filesystem::last_write_time(path));
+  std::filesystem::permissions(path, std::filesystem::perms::owner_read |
+                                         std::filesystem::perms::owner_write);
+  std::this_thread::sleep_for(std::chrono::milliseconds(10 * kPollIntervalMs));
+
+  EXPECT_EQ(DefaultVariantOf(sync, "my-flag"), "on");
+}
+
+TEST_F(FileSyncTest, KeepsLastFlagsWhenUpdateIsMalformedAndRecovers) {
+  FileSync sync(WatchConfigFor(WriteNewerFile("flags.json", kValidConfig)));
+  ASSERT_TRUE(InitSync(sync).ok());
+
+  WriteNewerFile("flags.json", "{bad");
+  std::this_thread::sleep_for(std::chrono::milliseconds(10 * kPollIntervalMs));
+  EXPECT_EQ(DefaultVariantOf(sync, "my-flag"), "on");
+
+  WriteNewerFile("flags.json", kUpdatedConfig);
+  EXPECT_TRUE(
+      WaitUntil([&] { return DefaultVariantOf(sync, "my-flag") == "off"; }));
+}
+
+TEST_F(FileSyncTest, KeepsLastFlagsWhenUpdateIsInvalid) {
+  FileSync sync(WatchConfigFor(WriteNewerFile("flags.json", kValidConfig)));
+  ASSERT_TRUE(InitSync(sync).ok());
+
+  WriteNewerFile("flags.json", R"({
+    "flags": {
+      "my-flag": {
+        "state": "ENABLED",
+        "variants": {"on": true},
+        "defaultVariant": "nope"
+      }
+    }
+  })");
+  std::this_thread::sleep_for(std::chrono::milliseconds(10 * kPollIntervalMs));
+
+  EXPECT_EQ(DefaultVariantOf(sync, "my-flag"), "on");
+  EXPECT_EQ((*sync.GetMetadata())["version"], "1");
+}
+
+TEST_F(FileSyncTest, KeepsLastFlagsWhenFileIsEmptied) {
+  FileSync sync(WatchConfigFor(WriteNewerFile("flags.json", kValidConfig)));
+  ASSERT_TRUE(InitSync(sync).ok());
+
+  WriteNewerFile("flags.json", "");
+  std::this_thread::sleep_for(std::chrono::milliseconds(10 * kPollIntervalMs));
+
+  EXPECT_EQ(DefaultVariantOf(sync, "my-flag"), "on");
+}
+
+TEST_F(FileSyncTest, ReloadsAfterFlagIsRemoved) {
+  FileSync sync(WatchConfigFor(WriteNewerFile("flags.json", kValidConfig)));
+  ASSERT_TRUE(InitSync(sync).ok());
+
+  WriteNewerFile("flags.json", R"({"flags": {}})");
+
+  EXPECT_TRUE(WaitUntil([&] { return sync.GetFlags()->empty(); }));
+}
+
+TEST_F(FileSyncTest, SurvivesQuickDeleteAndRecreate) {
+  std::string path = WriteNewerFile("flags.json", kValidConfig);
+  FileSync sync(WatchConfigFor(path));
+  ASSERT_TRUE(InitSync(sync).ok());
+
+  std::filesystem::remove(path);
+  std::this_thread::sleep_for(std::chrono::milliseconds(4 * kPollIntervalMs));
+  WriteNewerFile("flags.json", kUpdatedConfig);
+
+  EXPECT_TRUE(
+      WaitUntil([&] { return DefaultVariantOf(sync, "my-flag") == "off"; }));
+}
+
+TEST_F(FileSyncTest, StopsWatchingWhenFileStaysDeleted) {
+  std::string path = WriteNewerFile("flags.json", kValidConfig);
+  FileSync sync(WatchConfigFor(path));
+  ASSERT_TRUE(InitSync(sync).ok());
+
+  std::filesystem::remove(path);
+  // Longer than one poll plus the re-add window (6 attempts, 200ms apart).
+  std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+  EXPECT_EQ(DefaultVariantOf(sync, "my-flag"), "on");
+
+  WriteNewerFile("flags.json", kUpdatedConfig);
+  std::this_thread::sleep_for(std::chrono::milliseconds(10 * kPollIntervalMs));
+
+  EXPECT_EQ(DefaultVariantOf(sync, "my-flag"), "on");
+}
+
+TEST_F(FileSyncTest, StopsWatchingWhenFileCannotBeAccessed) {
+  std::filesystem::path subdir = dir_ / "sub";
+  std::filesystem::create_directories(subdir);
+  std::string path = (subdir / "flags.json").string();
+  {
+    std::ofstream out(path);
+    out << kValidConfig;
+  }
+  SetModificationTime(path, ++mtime_offset_seconds_);
+  FileSync sync(WatchConfigFor(path));
+  ASSERT_TRUE(InitSync(sync).ok());
+
+  // Removing search permission on the parent directory makes stat() fail
+  // with EACCES.
+  std::filesystem::permissions(subdir, std::filesystem::perms::owner_read);
+  std::error_code error;
+  std::filesystem::file_status status = std::filesystem::status(path, error);
+  if (!error && status.type() == std::filesystem::file_type::regular) {
+    std::filesystem::permissions(subdir, std::filesystem::perms::owner_all);
+    GTEST_SKIP() << "Directory permissions are not enforced (running as root?)";
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(10 * kPollIntervalMs));
+  std::filesystem::permissions(subdir, std::filesystem::perms::owner_all);
+
+  {
+    std::ofstream out(path, std::ios::trunc);
+    out << kUpdatedConfig;
+  }
+  SetModificationTime(path, ++mtime_offset_seconds_);
+  std::this_thread::sleep_for(std::chrono::milliseconds(10 * kPollIntervalMs));
+
+  EXPECT_EQ(DefaultVariantOf(sync, "my-flag"), "on");
+}
+
+TEST_F(FileSyncTest, ShutdownStopsWatcherPromptly) {
+  FlagdProviderConfig config =
+      ConfigFor(WriteNewerFile("flags.json", kValidConfig));
+  config.SetOfflinePollIntervalMs(60000);
+  FileSync sync(config);
+  ASSERT_TRUE(InitSync(sync).ok());
+
+  auto start = std::chrono::steady_clock::now();
+  EXPECT_TRUE(sync.Shutdown().ok());
+
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(1));
+}
+
+TEST_F(FileSyncTest, StopsReloadingAfterShutdown) {
+  FileSync sync(WatchConfigFor(WriteNewerFile("flags.json", kValidConfig)));
+  ASSERT_TRUE(InitSync(sync).ok());
+  ASSERT_TRUE(sync.Shutdown().ok());
+
+  WriteNewerFile("flags.json", kUpdatedConfig);
+  std::this_thread::sleep_for(std::chrono::milliseconds(10 * kPollIntervalMs));
+
+  EXPECT_EQ(DefaultVariantOf(sync, "my-flag"), "on");
+}
+
+TEST_F(FileSyncTest, DestructorStopsWatcher) {
+  auto sync = std::make_unique<FileSync>(
+      WatchConfigFor(WriteNewerFile("flags.json", kValidConfig)));
+  ASSERT_TRUE(InitSync(*sync).ok());
+
+  sync.reset();
 }
 
 TEST_F(FileSyncTest, ProviderUsesFileSyncWhenOfflinePathIsSet) {

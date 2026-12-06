@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -13,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #include "absl/log/log.h"
@@ -27,6 +30,15 @@ namespace flagd {
 namespace {
 
 constexpr std::string_view kSupportedExtension = ".json";
+
+// Poll interval used when the configured one is not positive.
+constexpr int kDefaultPollIntervalMs = 1000;
+
+// When the file disappears, StatFile() is retried up to kReAddMaxAttempts
+// times, kReAddBackoff apart (about one second in total), to survive a
+// non-atomic replacement of the file (delete then recreate).
+constexpr int kReAddMaxAttempts = 6;
+constexpr std::chrono::milliseconds kReAddBackoff{200};
 
 std::string ToLower(std::string value) {
   std::transform(value.begin(), value.end(), value.begin(),
@@ -94,7 +106,10 @@ absl::StatusOr<std::string> ReadFile(const std::string& path) {
 }  // namespace
 
 FileSync::FileSync(const FlagdProviderConfig& config)
-    : path_(config.GetOfflineFlagSourcePath().value_or("")) {}
+    : path_(config.GetOfflineFlagSourcePath().value_or("")),
+      poll_interval_(config.GetOfflinePollIntervalMs() > 0
+                         ? config.GetOfflinePollIntervalMs()
+                         : kDefaultPollIntervalMs) {}
 
 FileSync::~FileSync() {
   absl::Status status = Shutdown();
@@ -115,22 +130,143 @@ absl::Status FileSync::Init(const openfeature::EvaluationContext& /*ctx*/) {
     return absl::InvalidArgumentError("Offline flag source path is empty");
   }
 
+  // The attributes are captured before the file is read, so a change made
+  // while it is being read is picked up by the first poll.
+  absl::StatusOr<FileInfo> file_info = StatFile();
+  if (!file_info.ok()) {
+    LOG(ERROR) << "FileSync initialization failed: " << file_info.status();
+    return file_info.status();
+  }
+
   absl::StatusOr<LoadResult> result = LoadFile();
   if (!result.ok()) {
     LOG(ERROR) << "FileSync initialization failed: " << result.status();
     return result.status();
   }
 
+  last_file_info_ = *file_info;
+  watcher_ = std::thread(&FileSync::Watch, this);
   initialized_ = true;
   LOG(INFO) << "FileSync initialized from '" << path_ << "' with "
-            << result->current_flags->size() << " flag(s)";
+            << result->current_flags->size() << " flag(s); polling every "
+            << poll_interval_.count() << "ms";
   return absl::OkStatus();
 }
 
 absl::Status FileSync::Shutdown() {
-  std::scoped_lock lock(lifecycle_mutex_);
-  shutdown_ = true;
+  std::thread watcher;
+  {
+    std::scoped_lock lock(lifecycle_mutex_);
+    shutdown_ = true;
+    watcher = std::move(watcher_);
+  }
+  lifecycle_cv_.notify_all();
+  if (watcher.joinable()) {
+    if (watcher.get_id() == std::this_thread::get_id()) {
+      watcher.detach();
+    } else {
+      watcher.join();
+    }
+  }
   return absl::OkStatus();
+}
+
+bool FileSync::WaitForShutdown(std::chrono::milliseconds duration) {
+  std::unique_lock lock(lifecycle_mutex_);
+  return lifecycle_cv_.wait_for(lock, duration, [this] { return shutdown_; });
+}
+
+absl::StatusOr<FileSync::FileInfo> FileSync::StatFile() const {
+  std::error_code error;
+  std::filesystem::file_status status = std::filesystem::status(path_, error);
+  if (status.type() == std::filesystem::file_type::not_found) {
+    return absl::NotFoundError(
+        absl::StrCat("Flag source file '", path_, "' does not exist"));
+  }
+  if (error) {
+    return absl::ErrnoToStatus(
+        error.value(),
+        absl::StrCat("Cannot access flag source file '", path_, "'"));
+  }
+
+  FileInfo info;
+  info.permissions = status.permissions();
+  info.modification_time = std::filesystem::last_write_time(path_, error);
+  if (error) {
+    return absl::ErrnoToStatus(
+        error.value(),
+        absl::StrCat("Cannot access flag source file '", path_, "'"));
+  }
+  return info;
+}
+
+void FileSync::Reload() {
+  absl::StatusOr<LoadResult> result = LoadFile();
+  if (!result.ok()) {
+    LOG(ERROR) << "Failed to reload flags, keeping the last loaded flags: "
+               << result.status();
+    // TODO(#89): emit PROVIDER_ERROR
+    return;
+  }
+  LOG(INFO) << "Reloaded " << result->current_flags->size() << " flag(s) from '"
+            << path_ << "'";
+  // TODO(#89): emit PROVIDER_CONFIGURATION_CHANGED with the keys that differ
+  // between result->previous_flags and result->current_flags.
+}
+
+absl::StatusOr<FileSync::FileInfo> FileSync::WaitForFileToReappear() {
+  absl::StatusOr<FileInfo> info = StatFile();
+  for (int attempt = 1; attempt < kReAddMaxAttempts && !info.ok(); ++attempt) {
+    if (WaitForShutdown(kReAddBackoff)) {
+      return absl::CancelledError("FileSync is shutting down");
+    }
+    info = StatFile();
+  }
+  return info;
+}
+
+void FileSync::Watch() {
+  while (!WaitForShutdown(poll_interval_)) {
+    absl::StatusOr<FileInfo> info = StatFile();
+
+    if (absl::IsNotFound(info.status())) {
+      // The file may be in the middle of a non-atomic replacement (deleted
+      // then recreated), so retry for a short window before giving up.
+      info = WaitForFileToReappear();
+      if (absl::IsCancelled(info.status())) {
+        return;
+      }
+      if (!info.ok()) {
+        LOG(ERROR) << "Flag source file '" << path_
+                   << "' may have been deleted, keeping the last loaded flags "
+                      "and stopping the file watcher: "
+                   << info.status();
+        // TODO(#89): emit PROVIDER_ERROR
+        return;
+      }
+      last_file_info_ = *info;
+      Reload();
+      continue;
+    }
+
+    if (!info.ok()) {
+      LOG(ERROR) << "Stopping the file watcher, keeping the last loaded flags: "
+                 << info.status();
+      return;
+    }
+
+    // Only a newer modification time triggers a reload. Any change of the
+    // attributes (including a modification time moving backwards or a
+    // permission change) is remembered so later polls compare against it.
+    bool modified = info->modification_time > last_file_info_.modification_time;
+    if (info->modification_time != last_file_info_.modification_time ||
+        info->permissions != last_file_info_.permissions) {
+      last_file_info_ = *info;
+    }
+    if (modified) {
+      Reload();
+    }
+  }
 }
 
 absl::StatusOr<FileSync::LoadResult> FileSync::LoadFile() {
