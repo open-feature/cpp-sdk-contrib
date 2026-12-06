@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -10,6 +11,7 @@
 #include "absl/status/status.h"
 #include "flagd/configuration.h"
 #include "flagd/evaluator/evaluator.h"
+#include "flagd/sync/file/file_sync.h"
 #include "flagd/sync/grpc/grpc_sync.h"
 #include "flagd/sync/sync.h"
 #include "openfeature/error_code.h"
@@ -27,12 +29,15 @@ openfeature::Metadata FlagdProvider::GetMetadata() const {
 
 FlagdProvider::FlagdProvider(FlagdProviderConfig config)
     : configuration_(std::move(config)), is_ready_(false) {
-  if (configuration_.GetOfflineFlagSourcePath().has_value()) {
-    // TODO(#20) Implement File sync
-    LOG(FATAL) << "File sync is not implemented yet!";
+  // A non-empty offline flag source path selects the File Resolver (offline
+  // mode); it takes precedence over host, port, target URI and socket path.
+  std::optional<std::string> offline_path =
+      configuration_.GetOfflineFlagSourcePath();
+  if (offline_path.has_value() && !offline_path->empty()) {
+    sync_ = std::make_shared<FileSync>(configuration_);
+  } else {
+    sync_ = std::make_shared<GrpcSync>(configuration_);
   }
-
-  sync_ = std::make_shared<GrpcSync>(configuration_);
 
   evaluator_ = std::make_unique<JsonLogicEvaluator>(sync_);
 }
