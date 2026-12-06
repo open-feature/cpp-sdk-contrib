@@ -27,9 +27,10 @@ auto provider = std::make_shared<flagd::FlagdProvider>(config);
 openfeature::OpenFeatureAPI::GetInstance().SetProviderAndWait(provider);
 ```
 
-| Option                     | Environment variable             | Default | Description                      |
-| -------------------------- | -------------------------------- | ------- | -------------------------------- |
-| `SetOfflineFlagSourcePath` | `FLAGD_OFFLINE_FLAG_SOURCE_PATH` | (unset) | Path of the flag definition file |
+| Option                     | Environment variable             | Default | Description                                     |
+| -------------------------- | -------------------------------- | ------- | ----------------------------------------------- |
+| `SetOfflineFlagSourcePath` | `FLAGD_OFFLINE_FLAG_SOURCE_PATH` | (unset) | Path of the flag definition file                |
+| `SetOfflinePollIntervalMs` | `FLAGD_OFFLINE_POLL_MS`          | 5000    | Interval, in milliseconds, for polling the file |
 
 ### Initialization
 
@@ -51,5 +52,23 @@ are logged as warnings and do not fail initialization.
 `flags` may be either an object keyed by flag key or an array of flags that each have a `key`
 property. `{"flags": {}}` is a valid configuration with no flags.
 
-The file is currently read only once, at initialization; later changes to the file are not picked
-up. If initialization fails, fix the file and initialize the provider again.
+If initialization fails, fix the file and initialize the provider again.
+
+### Watching for changes
+
+After a successful initialization, the file is polled every `SetOfflinePollIntervalMs`
+milliseconds. When its modification time is newer than the last one seen, or unchanged but with a
+different file size, the file is read again:
+
+- if the new content is valid, the flags are replaced;
+- if it is not (for example, invalid JSON, an empty file or a validation error), an error is logged
+  and the provider keeps serving the last successfully loaded flags.
+
+If the file disappears, the provider retries for about one second, so that a non-atomic replacement
+(delete, then recreate) is picked up. If the file is still missing after that, or if the file
+cannot be accessed for any other reason, an error is logged, the last loaded flags are kept and the
+file is no longer watched.
+
+> [!NOTE]
+> Provider events (`PROVIDER_CONFIGURATION_CHANGED`, `PROVIDER_ERROR`) are not emitted yet for file
+> changes.
