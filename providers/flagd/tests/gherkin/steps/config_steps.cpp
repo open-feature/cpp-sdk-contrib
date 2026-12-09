@@ -35,12 +35,14 @@ bool IsUnmodelledOption(std::string_view option) {
 
 // TODO(#166): implement the RPC resolver; until then the provider is
 // in-process only, so the resolver option and the RPC default port don't apply
-bool IsRpcResolverExpectation(std::string_view option) {
+bool IsRpcResolverExpectation(std::string_view option,
+                              std::string_view expected) {
   if (option == "resolver") {
     return true;
   }
-  // only the unconfigured default port depends on the resolver
-  return option == "port" && !Ctx().scenario.pending_options.contains("port") &&
+  // only the unconfigured RPC default port depends on the resolver
+  return option == "port" && expected == "8013" &&
+         !Ctx().scenario.pending_options.contains("port") &&
          getenv("FLAGD_PORT") == nullptr &&
          getenv("FLAGD_SYNC_PORT") == nullptr;
 }
@@ -162,18 +164,17 @@ void CheckFatalStatusCodes(const ::flagd::FlagdProviderConfig& config,
 }
 
 void CheckOptionValue(const std::string& option, const std::string& expected) {
-  if (IsRpcResolverExpectation(option)) {
-    return;
-  }
-  if (IsUnmodelledOption(option)) {
-    FailStepNotImplemented("the '" + option + "' option");
-    return;
-  }
-
   const auto& maybe_config = Ctx().scenario.config;
   if (!maybe_config.has_value()) {
     FailStep("no config was initialized before checking option '" + option +
              "'");
+    return;
+  }
+  if (IsRpcResolverExpectation(option, expected)) {
+    return;
+  }
+  if (IsUnmodelledOption(option)) {
+    FailStepNotImplemented("the '" + option + "' option");
     return;
   }
   const ::flagd::FlagdProviderConfig& config = *maybe_config;
