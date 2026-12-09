@@ -48,6 +48,13 @@ absl::Status ValidateFlagStructure(const std::string& key,
     return absl::InvalidArgumentError(
         absl::StrCat("flag: ", key, " has no variants object"));
   }
+  const nlohmann::json default_variant =
+      flag.value("defaultVariant", nlohmann::json());
+  if (!default_variant.is_null() && !default_variant.is_string()) {
+    return absl::InvalidArgumentError(absl::StrCat(
+        "flag: ", key,
+        " has non-string default variant: ", default_variant.dump()));
+  }
   return absl::OkStatus();
 }
 }  // namespace
