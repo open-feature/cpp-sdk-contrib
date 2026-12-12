@@ -32,6 +32,24 @@ void Loader(const nlohmann::json_uri& uri, Json& schema) {
     LOG(ERROR) << "Schema not found for filename: " << filename;
   }
 }
+
+absl::Status ValidateFlagStructure(const std::string& key,
+                                   const nlohmann::json& flag) {
+  if (!flag.is_object()) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("flag: ", key, " is not an object"));
+  }
+  const nlohmann::json state = flag.value("state", nlohmann::json());
+  if (state != "ENABLED" && state != "DISABLED") {
+    return absl::InvalidArgumentError(
+        absl::StrCat("flag: ", key, " has invalid state: ", state.dump()));
+  }
+  if (!flag.contains("variants") || !flag["variants"].is_object()) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("flag: ", key, " has no variants object"));
+  }
+  return absl::OkStatus();
+}
 }  // namespace
 
 class FlagSync::Validator {
@@ -65,9 +83,20 @@ FlagSync::FlagSync()
 FlagSync::~FlagSync() = default;
 
 absl::Status FlagSync::UpdateFlags(const nlohmann::json& new_json) {
+  if (!new_json.is_object() || !new_json.contains("flags") ||
+      !new_json["flags"].is_object()) {
+    return absl::InvalidArgumentError(
+        "Flag configuration validation failed: missing 'flags' object");
+  }
+  // warn only, as other flagd providers do by default
   if (validator_) {
-    absl::Status status = validator_->Validate(new_json);
-    if (!status.ok()) {
+    if (absl::Status status = validator_->Validate(new_json); !status.ok()) {
+      LOG(WARNING) << status;
+    }
+  }
+  // structural errors still reject the payload, as in other flagd providers
+  for (const auto& [key, flag] : new_json["flags"].items()) {
+    if (absl::Status status = ValidateFlagStructure(key, flag); !status.ok()) {
       return status;
     }
   }

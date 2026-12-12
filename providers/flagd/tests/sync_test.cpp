@@ -123,6 +123,30 @@ TEST_F(SyncTest, ValidatorRejectsMalformedFlag) {
   EXPECT_TRUE(flags->empty());
 }
 
+TEST_F(SyncTest, ValidatorKeepsFlagWithInvalidTargeting) {
+  // schema-invalid but structurally sound flags are kept, with a warning
+  nlohmann::json json = R"({
+    "flags": {
+      "my-flag": {
+        "state": "ENABLED",
+        "variants": {
+          "on": true,
+          "off": false
+        },
+        "defaultVariant": "on",
+        "targeting": {
+          "sem_ver": ["1.0.0"]
+        }
+      }
+    }
+  })"_json;
+
+  EXPECT_TRUE(sync_.TriggerUpdate(json).ok());
+
+  std::shared_ptr<const nlohmann::json> flags = sync_.GetFlags();
+  EXPECT_TRUE(flags->contains("my-flag"));
+}
+
 TEST_F(SyncTest, MetadataIsExtracted) {
   nlohmann::json json_with_metadata = R"({
     "flags": {},

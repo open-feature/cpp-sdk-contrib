@@ -49,7 +49,7 @@ TEST_F(JsonLogicTest, ApplyUnknownOperator) {
   json data = json::object();
   json logic = json::parse(R"({"unknown_op": [1, 2]})");
 
-  EXPECT_EQ(json_logic_.Apply(logic, data).value(), logic);
+  EXPECT_TRUE(absl::IsNotFound(json_logic_.Apply(logic, data).status()));
 }
 
 TEST_F(JsonLogicTest, CustomOperation) {
