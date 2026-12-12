@@ -141,6 +141,8 @@ TEST_F(EvaluatorTest, ResolveBooleanMetadata) {
 }
 
 TEST_F(EvaluatorTest, ResolveBooleanVariantNotFound) {
+  // An unknown defaultVariant is rejected when the flags are stored, so the
+  // missing variant is produced by the targeting rule instead.
   nlohmann::json flags = nlohmann::json::parse(R"({
     "flags": {
       "my-broken-flag": {
@@ -149,7 +151,8 @@ TEST_F(EvaluatorTest, ResolveBooleanVariantNotFound) {
           "on": true,
           "off": false
         },
-        "defaultVariant": "missing-variant"
+        "defaultVariant": "on",
+        "targeting": {"if": [true, "missing-variant", "on"]}
       }
     }
   })");
