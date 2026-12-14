@@ -607,17 +607,17 @@ std::optional<ResolveResult> DecodeResolveResult(const nlohmann::json& value) {
   if (decoded.is_discarded() || !decoded.is_object()) return std::nullopt;
 
   ResolveResult result;
-  if (auto it = decoded.find("variant");
-      it != decoded.end() && it->is_string()) {
-    result.variant = std::move(it->get_ref<std::string&>());
+  if (auto field = decoded.find("variant");
+      field != decoded.end() && field->is_string()) {
+    result.variant = std::move(field->get_ref<std::string&>());
   }
-  if (auto it = decoded.find("reason");
-      it != decoded.end() && it->is_string()) {
-    result.reason = std::move(it->get_ref<std::string&>());
+  if (auto field = decoded.find("reason");
+      field != decoded.end() && field->is_string()) {
+    result.reason = std::move(field->get_ref<std::string&>());
   }
-  if (auto it = decoded.find("metadata");
-      it != decoded.end() && it->is_object()) {
-    result.metadata = std::move(*it);
+  if (auto field = decoded.find("metadata");
+      field != decoded.end() && field->is_object()) {
+    result.metadata = std::move(*field);
   }
   return result;
 }
