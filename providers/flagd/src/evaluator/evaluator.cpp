@@ -265,15 +265,14 @@ JsonLogicEvaluator::ResolveAny(std::string_view flag_key, T default_value,
         variant = result.value().get<std::string>();
       } else if (result.value().is_boolean()) {
         variant = result.value().get<bool>() ? "true" : "false";
-      } else {
-        // According to the flagd spec, targeting rules must return a string
-        // (the variant name). Booleans are a special case to support logical
-        // operations in boolean flags, which we map to "true"/"false" strings.
-        // Other types are not valid variant identifiers.
-        LOG(WARNING) << "Targeting rule for flag '" << flag_key
-                     << "' returned an unsupported type: "
-                     << result.value().type_name()
-                     << ". Expected string or boolean.";
+      } else if (!result.value().is_null()) {
+        // like flagd, a result that isn't a variant key is an invalid variant
+        return std::make_unique<openfeature::ResolutionDetails<T>>(
+            std::move(default_value), openfeature::Reason::kError, "",
+            flag_metadata, openfeature::ErrorCode::kGeneral,
+            absl::StrCat("flag: ", flag_key, " targeting returned a ",
+                         result.value().type_name(),
+                         ", not a string or boolean variant"));
       }
     } else if (absl::IsNotFound(result.status())) {
       // unknown operator
