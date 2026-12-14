@@ -261,7 +261,6 @@ JsonLogicEvaluator::ResolveAny(std::string_view flag_key, T default_value,
       if (resolved.has_value()) {
         // a null variant falls back exactly like a plain null result
         variant = std::move(resolved->variant);
-        EnrichMetadata(flag_metadata, resolved->metadata);
       } else if (result.value().is_string()) {
         variant = result.value().get<std::string>();
       } else if (result.value().is_boolean()) {
@@ -309,8 +308,16 @@ JsonLogicEvaluator::ResolveAny(std::string_view flag_key, T default_value,
     if (rule_reason.has_value()) reason = *rule_reason;
   }
 
+  // like flagd, a missing variant fails without the rule metadata
+  auto add_rule_metadata = [&]() {
+    if (resolved.has_value()) {
+      EnrichMetadata(flag_metadata, resolved->metadata);
+    }
+  };
+
   // no variant means no value; reasons only affect telemetry and side effects
   if (!variant.has_value()) {
+    add_rule_metadata();
     return std::make_unique<openfeature::ResolutionDetails<T>>(
         std::move(default_value), reason, "", flag_metadata, std::nullopt,
         std::nullopt);
@@ -326,6 +333,7 @@ JsonLogicEvaluator::ResolveAny(std::string_view flag_key, T default_value,
         absl::StrCat("flag: ", flag_key, " doesn't contain evaluated variant: ",
                      variant_name, "."));
   }
+  add_rule_metadata();
 
   // TODO(#29): Currently this function doesn't differentiate between int and
   // float, We might need to verify those castings once #flagd/1481 issue is

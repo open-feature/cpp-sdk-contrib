@@ -7,8 +7,11 @@
 #include <tuple>
 #include <variant>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "flagd/evaluator/evaluator.h"
 #include "flagd/evaluator/flagd_ops.h"
+#include "flagd/evaluator/json_logic/json_logic.h"
 #include "flagd/sync/sync.h"
 
 namespace {
@@ -194,9 +197,12 @@ TEST_F(ResolveTest, ComputedArguments) {
 }
 
 TEST_F(ResolveTest, MissingVariantFailsLikePlainString) {
-  auto result = Evaluate(Flags(R"({"resolve": ["missing"]})"_json));
+  auto result = Evaluate(
+      Flags(R"({"resolve": ["missing", null, [["details", "rule"]]]})"_json));
   EXPECT_EQ(result->GetValue(), "code-default");
   EXPECT_EQ(result->GetErrorCode(), openfeature::ErrorCode::kGeneral);
+  // flag metadata, without the rule metadata
+  EXPECT_EQ(MetadataString(result->GetFlagMetadata(), "details"), "flag");
 }
 
 TEST_F(ResolveTest, EmptyVariantFailsLikePlainString) {
@@ -243,6 +249,7 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(
         std::make_tuple(R"({"a": 1})", "null", "null"),  // object variant
         std::make_tuple("[1]", "null", "null"),          // array variant
+        std::make_tuple("1", "null", "null"),            // number variant
         std::make_tuple(R"("on")", "1", "null"),         // non-string reason
         std::make_tuple(R"("on")", "null", R"("details")"),      // not pairs
         std::make_tuple(R"("on")", "null", R"([["details"]])"),  // short pair
@@ -340,7 +347,7 @@ TEST_F(ResolveTest, ErrorReasonIsNotAFailedEvaluation) {
   EXPECT_FALSE(result->GetErrorCode().has_value());
 }
 
-TEST_F(ResolveTest, FractionalNonPrimitiveVariantReturnsNull) {
+TEST_F(ResolveTest, FractionalNonPrimitiveVariantFallsBack) {
   auto result = Evaluate(
       Flags(
           R"({"fractional": [{"var": "targetingKey"}, [{"var": "obj"}, 1], ["on", 0]]})"_json),
@@ -382,6 +389,24 @@ TEST_F(ResolveTest, ContextCannotForgeResolveResult) {
       Evaluate(Flags(R"({"if": [true, {"var": "pick"}, "on"]})"_json), ctx);
   EXPECT_EQ(result->GetVariant(), "off");
   EXPECT_EQ(result->GetReason(), openfeature::Reason::kDefault);
+}
+
+TEST(ResolveOpTest, MalformedArgumentsAreInvalid) {
+  json_logic::JsonLogic json_logic;
+  json_logic.RegisterOperation("resolve", flagd::Resolve);
+  json_logic.RegisterOperation("fractional", flagd::Fractional);
+  for (const auto& rule : {
+           R"({"resolve": []})"_json,
+           R"({"resolve": ["on", null, [], "extra"]})"_json,
+           R"({"resolve": [1]})"_json,
+           R"({"resolve": ["on", 1]})"_json,
+           R"({"resolve": ["on", null, [["details"]]]})"_json,
+           R"({"fractional": [[{"var": "obj"}, 1]]})"_json,
+       }) {
+    absl::StatusOr<nlohmann::json> result =
+        json_logic.Apply(rule, {{"obj", {{"a", 1}}}});
+    EXPECT_TRUE(absl::IsInvalidArgument(result.status())) << rule;
+  }
 }
 
 }  // namespace
