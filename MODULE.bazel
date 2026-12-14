@@ -54,7 +54,7 @@ git_repository(
     name = "cwt_cucumber",
     build_file = "//providers/flagd:cwt_cucumber.BUILD",
     remote = "https://github.com/ThoSe1990/cwt-cucumber.git",
-    tag = "2.9",
+    tag = "2.10",
 )
 
 git_repository(
