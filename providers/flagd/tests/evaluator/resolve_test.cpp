@@ -368,8 +368,9 @@ TEST_F(ResolveTest, ContextCannotInvokeResolve) {
           .Build();
   auto result =
       Evaluate(Flags(R"({"if": [true, {"var": "pick"}, "on"]})"_json), ctx);
-  EXPECT_EQ(result->GetVariant(), "off");
-  EXPECT_EQ(result->GetReason(), openfeature::Reason::kDefault);
+  // an object isn't a variant key
+  EXPECT_EQ(result->GetValue(), "code-default");
+  EXPECT_EQ(result->GetErrorCode(), openfeature::ErrorCode::kGeneral);
 }
 
 TEST_F(ResolveTest, ContextCannotForgeResolveResult) {
