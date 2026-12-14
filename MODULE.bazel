@@ -49,3 +49,17 @@ git_repository(
     remote = "https://github.com/pboettch/json-schema-validator.git",
     tag = "2.4.1",
 )
+
+git_repository(
+    name = "cwt_cucumber",
+    build_file = "//providers/flagd:cwt_cucumber.BUILD",
+    remote = "https://github.com/ThoSe1990/cwt-cucumber.git",
+    tag = "2.9",
+)
+
+git_repository(
+    name = "flagd_testbed",
+    build_file = "//providers/flagd:flagd_testbed.BUILD",
+    remote = "https://github.com/open-feature/flagd-testbed.git",
+    tag = "v3.11.0",
+)

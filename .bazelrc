@@ -3,3 +3,7 @@
 build --copt=-fno-asynchronous-unwind-tables
 build --linkopt=-Wl,--gc-sections
 
+
+# e2e tests need docker; run them with --config=e2e
+test --test_tag_filters=-e2e
+test:e2e --test_tag_filters=e2e

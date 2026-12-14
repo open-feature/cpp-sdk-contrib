@@ -59,6 +59,65 @@ TEST_F(EvaluatorTest, ResolveBooleanSuccess) {
   EXPECT_FALSE(result->GetErrorCode().has_value());
 }
 
+TEST_F(EvaluatorTest, ResolveBooleanTargetingWithoutMatchIsDefault) {
+  nlohmann::json flags = nlohmann::json::parse(R"({
+    "flags": {
+      "my-bool-flag": {
+        "state": "ENABLED",
+        "variants": {
+          "on": true,
+          "off": false
+        },
+        "defaultVariant": "on",
+        "targeting": {
+          "if": [{"==": [{"var": "email"}, "someone@example.com"]}, "off"]
+        }
+      }
+    }
+  })");
+
+  EXPECT_TRUE(sync_->TriggerUpdate(flags).ok());
+
+  openfeature::EvaluationContext ctx =
+      openfeature::EvaluationContext::Builder().Build();
+  std::unique_ptr<openfeature::BoolResolutionDetails> result =
+      evaluator_->ResolveBoolean("my-bool-flag", false, ctx);
+
+  EXPECT_EQ(result->GetValue(), true);
+  EXPECT_EQ(result->GetReason(), openfeature::Reason::kDefault);
+  EXPECT_EQ(result->GetVariant(), "on");
+  EXPECT_FALSE(result->GetErrorCode().has_value());
+}
+
+TEST_F(EvaluatorTest, ResolveBooleanUnknownOperatorIsParseError) {
+  nlohmann::json flags = nlohmann::json::parse(R"({
+    "flags": {
+      "my-bool-flag": {
+        "state": "ENABLED",
+        "variants": {
+          "on": true,
+          "off": false
+        },
+        "defaultVariant": "on",
+        "targeting": {
+          "unknown_op": ["value"]
+        }
+      }
+    }
+  })");
+
+  EXPECT_TRUE(sync_->TriggerUpdate(flags).ok());
+
+  openfeature::EvaluationContext ctx =
+      openfeature::EvaluationContext::Builder().Build();
+  std::unique_ptr<openfeature::BoolResolutionDetails> result =
+      evaluator_->ResolveBoolean("my-bool-flag", false, ctx);
+
+  EXPECT_EQ(result->GetValue(), false);
+  EXPECT_EQ(result->GetReason(), openfeature::Reason::kError);
+  EXPECT_EQ(result->GetErrorCode(), openfeature::ErrorCode::kParseError);
+}
+
 TEST_F(EvaluatorTest, ResolveBooleanFlagNotFound) {
   nlohmann::json flags = nlohmann::json::parse(R"({
     "flags": {}
