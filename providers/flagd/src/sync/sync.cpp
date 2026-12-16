@@ -11,6 +11,7 @@
 
 #include "absl/log/log.h"
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "embedded_schemas.h"
 
@@ -57,6 +58,77 @@ absl::Status ValidateFlagStructure(const std::string& key,
   }
   return absl::OkStatus();
 }
+
+// Checks that the flag's "defaultVariant", when set, names one of the flag's
+// variants. A missing, null or empty "defaultVariant" is allowed: flagd
+// serializes a missing defaultVariant as "" over SyncFlags, and the evaluator
+// then falls back to the caller's default value. Expects a flag that passed
+// ValidateFlagStructure.
+absl::Status ValidateDefaultVariant(const std::string& key, const Json& flag) {
+  auto default_variant_it = flag.find("defaultVariant");
+  if (default_variant_it == flag.end() || !default_variant_it->is_string()) {
+    return absl::OkStatus();
+  }
+  const auto& default_variant =
+      default_variant_it->get_ref<const std::string&>();
+  if (default_variant.empty() || flag["variants"].contains(default_variant)) {
+    return absl::OkStatus();
+  }
+  return absl::InvalidArgumentError(absl::StrCat(
+      "Flag configuration validation failed: default variant '",
+      default_variant, "' isn't a valid variant of flag '", key, "'"));
+}
+
+// Validates a single flag. Structural errors reject the whole payload, as in
+// other flagd providers.
+absl::Status ValidateFlag(const std::string& key, const Json& flag) {
+  if (absl::Status status = ValidateFlagStructure(key, flag); !status.ok()) {
+    return status;
+  }
+  return ValidateDefaultVariant(key, flag);
+}
+
+// Validates every flag and returns the flags as an object keyed by flag key.
+// The flagd schema allows "flags" to be either an object (flag key -> flag)
+// or an array of flags that each carry a "key" property. The evaluator looks
+// flags up by key, so an array is converted to the equivalent object. Every
+// array element is validated before it is inserted, so an invalid entry is
+// rejected even if a later entry has the same key. If the same key appears
+// more than once, the last occurrence wins.
+absl::StatusOr<Json> NormalizeAndValidateFlags(const Json& flags) {
+  if (flags.is_object()) {
+    for (const auto& [key, flag] : flags.items()) {
+      if (absl::Status status = ValidateFlag(key, flag); !status.ok()) {
+        return status;
+      }
+    }
+    return flags;
+  }
+
+  Json normalized = Json::object();
+  for (const Json& flag : flags) {
+    auto key_it = flag.find("key");
+    if (key_it == flag.end() || !key_it->is_string() ||
+        key_it->get_ref<const std::string&>().empty()) {
+      return absl::InvalidArgumentError(
+          "Flag configuration validation failed: every flag in a \"flags\" "
+          "array must have a non-empty string \"key\"");
+    }
+    const auto& key = key_it->get_ref<const std::string&>();
+    Json flag_without_key = flag;
+    flag_without_key.erase("key");
+    if (absl::Status status = ValidateFlag(key, flag_without_key);
+        !status.ok()) {
+      return status;
+    }
+    if (normalized.contains(key)) {
+      LOG(WARNING) << "Duplicate flag key '" << key
+                   << "' in \"flags\" array; the last occurrence wins";
+    }
+    normalized[key] = std::move(flag_without_key);
+  }
+  return normalized;
+}
 }  // namespace
 
 class FlagSync::Validator {
@@ -91,9 +163,10 @@ FlagSync::~FlagSync() = default;
 
 absl::Status FlagSync::UpdateFlags(const nlohmann::json& new_json) {
   if (!new_json.is_object() || !new_json.contains("flags") ||
-      !new_json["flags"].is_object()) {
+      !(new_json["flags"].is_object() || new_json["flags"].is_array())) {
     return absl::InvalidArgumentError(
-        "Flag configuration validation failed: missing 'flags' object");
+        "Flag configuration validation failed: missing 'flags' object or "
+        "array");
   }
   // warn only, as other flagd providers do by default
   if (validator_) {
@@ -101,15 +174,15 @@ absl::Status FlagSync::UpdateFlags(const nlohmann::json& new_json) {
       LOG(WARNING) << status;
     }
   }
-  // structural errors still reject the payload, as in other flagd providers
-  for (const auto& [key, flag] : new_json["flags"].items()) {
-    if (absl::Status status = ValidateFlagStructure(key, flag); !status.ok()) {
-      return status;
-    }
+  // Validates every flag and normalizes an array to an object.
+  absl::StatusOr<Json> normalized_flags =
+      NormalizeAndValidateFlags(new_json["flags"]);
+  if (!normalized_flags.ok()) {
+    return normalized_flags.status();
   }
 
   auto new_flags_snapshot =
-      std::make_shared<const nlohmann::json>(new_json["flags"]);
+      std::make_shared<const nlohmann::json>(*std::move(normalized_flags));
   std::shared_ptr<const nlohmann::json> new_metadata_snapshot;
   if (new_json.contains("metadata")) {
     new_metadata_snapshot =

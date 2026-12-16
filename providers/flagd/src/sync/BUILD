@@ -12,6 +12,8 @@ cc_library(
         "//providers/flagd/tools:embedded_schemas",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
         "@nlohmann_json//:json",
         "@nlohmann_json_schema_validator//:json_schema_validator",
         "@openfeature_cpp_sdk//openfeature",
