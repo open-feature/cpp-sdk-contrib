@@ -32,3 +32,18 @@ cc_test(
         "@nlohmann_json//:json",
     ],
 )
+
+cc_test(
+    name = "resolve_test",
+    srcs = ["resolve_test.cpp"],
+    deps = [
+        "//providers/flagd/src/evaluator",
+        "//providers/flagd/src/evaluator:flagd_ops",
+        "//providers/flagd/src/evaluator/json_logic",
+        "//providers/flagd/src/sync",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@googletest//:gtest_main",
+        "@nlohmann_json//:json",
+    ],
+)

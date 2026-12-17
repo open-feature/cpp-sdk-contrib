@@ -131,6 +131,28 @@ void EnrichMetadata(openfeature::FlagMetadata& metadata,
   }
 }
 
+// binary is reserved for resolve results, so context can't forge one
+void StripBinary(nlohmann::json& json) {
+  if (json.is_binary()) {
+    json = nullptr;
+  } else if (json.is_structured()) {
+    for (nlohmann::json& item : json) StripBinary(item);
+  }
+}
+
+// Reason is a closed enum, so non-standard reasons keep the default reason
+std::optional<openfeature::Reason> ReasonFromString(std::string_view reason) {
+  for (openfeature::Reason candidate :
+       {openfeature::Reason::kStatic, openfeature::Reason::kDefault,
+        openfeature::Reason::kTargetingMatch, openfeature::Reason::kSplit,
+        openfeature::Reason::kCached, openfeature::Reason::kDisabled,
+        openfeature::Reason::kUnknown, openfeature::Reason::kStale,
+        openfeature::Reason::kError}) {
+    if (openfeature::ToString(candidate) == reason) return candidate;
+  }
+  return std::nullopt;
+}
+
 nlohmann::json ContextToJson(const openfeature::EvaluationContext& ctx) {
   nlohmann::json json = nlohmann::json::object();
   std::optional<std::string_view> targeting_key = ctx.GetTargetingKey();
@@ -155,6 +177,7 @@ nlohmann::json ContextToJson(const openfeature::EvaluationContext& ctx) {
       json[key] = ValueToJson(*of_val);
     } else if (const auto* json_val = std::any_cast<nlohmann::json>(&value)) {
       json[key] = *json_val;
+      StripBinary(json[key]);
     } else {
       LOG(WARNING) << "Unsupported attribute type for key: " << key;
     }
@@ -170,6 +193,7 @@ JsonLogicEvaluator::JsonLogicEvaluator(std::shared_ptr<FlagSync> sync)
   json_logic_.RegisterOperation("ends_with", EndsWith);
   json_logic_.RegisterOperation("sem_ver", SemVer);
   json_logic_.RegisterOperation("fractional", Fractional);
+  json_logic_.RegisterOperation("resolve", Resolve);
 }
 
 template <typename T>
@@ -216,6 +240,7 @@ JsonLogicEvaluator::ResolveAny(std::string_view flag_key, T default_value,
   std::optional<std::string> variant;
   const bool has_targeting =
       flag_config.contains("targeting") && !flag_config["targeting"].empty();
+  std::optional<ResolveResult> resolved;
 
   if (has_targeting) {
     nlohmann::json data = ContextToJson(ctx);
@@ -232,19 +257,22 @@ JsonLogicEvaluator::ResolveAny(std::string_view flag_key, T default_value,
     absl::StatusOr<nlohmann::json> result =
         json_logic_.Apply(flag_config["targeting"], data);
     if (result.ok()) {
-      if (result.value().is_string()) {
+      resolved = DecodeResolveResult(result.value());
+      if (resolved.has_value()) {
+        // a null variant falls back exactly like a plain null result
+        variant = std::move(resolved->variant);
+      } else if (result.value().is_string()) {
         variant = result.value().get<std::string>();
       } else if (result.value().is_boolean()) {
         variant = result.value().get<bool>() ? "true" : "false";
-      } else {
-        // According to the flagd spec, targeting rules must return a string
-        // (the variant name). Booleans are a special case to support logical
-        // operations in boolean flags, which we map to "true"/"false" strings.
-        // Other types are not valid variant identifiers.
-        LOG(WARNING) << "Targeting rule for flag '" << flag_key
-                     << "' returned an unsupported type: "
-                     << result.value().type_name()
-                     << ". Expected string or boolean.";
+      } else if (!result.value().is_null()) {
+        // like flagd, a result that isn't a variant key is an invalid variant
+        return std::make_unique<openfeature::ResolutionDetails<T>>(
+            std::move(default_value), openfeature::Reason::kError, "",
+            flag_metadata, openfeature::ErrorCode::kGeneral,
+            absl::StrCat("flag: ", flag_key, " targeting returned a ",
+                         result.value().type_name(),
+                         ", not a string or boolean variant"));
       }
     } else if (absl::IsNotFound(result.status())) {
       // unknown operator
@@ -259,23 +287,41 @@ JsonLogicEvaluator::ResolveAny(std::string_view flag_key, T default_value,
     }
   }
 
-  openfeature::Reason reason;
-  std::string variant_name;
-  if (variant.has_value()) {
-    variant_name = std::move(*variant);
-    reason = openfeature::Reason::kTargetingMatch;
-  } else {
-    if (flag_config.value("defaultVariant", nlohmann::json()).is_null()) {
-      return std::make_unique<openfeature::ResolutionDetails<T>>(
-          std::move(default_value), openfeature::Reason::kDefault, "",
-          flag_metadata, std::nullopt, std::nullopt);
+  openfeature::Reason reason = openfeature::Reason::kTargetingMatch;
+  if (!variant.has_value()) {
+    auto default_it = flag_config.find("defaultVariant");
+    if (default_it != flag_config.end() && !default_it->is_null()) {
+      variant = default_it->get<std::string>();
     }
-
-    variant_name = flag_config["defaultVariant"];
-    // targeting that resolves no variant falls back to the default
-    reason = has_targeting ? openfeature::Reason::kDefault
-                           : openfeature::Reason::kStatic;
+    // a null targeting result or a missing default variant reports DEFAULT
+    reason = has_targeting || !variant.has_value()
+                 ? openfeature::Reason::kDefault
+                 : openfeature::Reason::kStatic;
   }
+
+  // a resolve reason replaces the reason the plain result would report
+  if (resolved.has_value() && resolved->reason.has_value()) {
+    // custom reasons need open-feature/cpp-sdk#161; keep the plain reason
+    std::optional<openfeature::Reason> rule_reason =
+        ReasonFromString(*resolved->reason);
+    if (rule_reason.has_value()) reason = *rule_reason;
+  }
+
+  // like flagd, a missing variant fails without the rule metadata
+  auto add_rule_metadata = [&]() {
+    if (resolved.has_value()) {
+      EnrichMetadata(flag_metadata, resolved->metadata);
+    }
+  };
+
+  // no variant means no value; reasons only affect telemetry and side effects
+  if (!variant.has_value()) {
+    add_rule_metadata();
+    return std::make_unique<openfeature::ResolutionDetails<T>>(
+        std::move(default_value), reason, "", flag_metadata, std::nullopt,
+        std::nullopt);
+  }
+  std::string variant_name = std::move(*variant);
 
   const nlohmann::json& variants = flag_config["variants"];
 
@@ -286,6 +332,7 @@ JsonLogicEvaluator::ResolveAny(std::string_view flag_key, T default_value,
         absl::StrCat("flag: ", flag_key, " doesn't contain evaluated variant: ",
                      variant_name, "."));
   }
+  add_rule_metadata();
 
   // TODO(#29): Currently this function doesn't differentiate between int and
   // float, We might need to verify those castings once #flagd/1481 issue is
