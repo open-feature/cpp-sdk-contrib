@@ -39,7 +39,10 @@ cc_test(
     deps = [
         "//providers/flagd/src/evaluator",
         "//providers/flagd/src/evaluator:flagd_ops",
+        "//providers/flagd/src/evaluator/json_logic",
         "//providers/flagd/src/sync",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "@googletest//:gtest_main",
         "@nlohmann_json//:json",
     ],
