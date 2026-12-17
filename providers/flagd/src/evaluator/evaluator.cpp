@@ -265,6 +265,9 @@ JsonLogicEvaluator::ResolveAny(std::string_view flag_key, T default_value,
     variant_name = std::move(*variant);
     reason = openfeature::Reason::kTargetingMatch;
   } else {
+    // TODO(#182): treat an empty "defaultVariant" like null. flagd
+    // serializes a missing defaultVariant as "" over SyncFlags, which
+    // currently resolves to a GENERAL error instead of the caller's default.
     if (flag_config.value("defaultVariant", nlohmann::json()).is_null()) {
       return std::make_unique<openfeature::ResolutionDetails<T>>(
           std::move(default_value), openfeature::Reason::kDefault, "",
