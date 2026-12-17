@@ -60,10 +60,12 @@ absl::Status ValidateFlagStructure(const std::string& key,
 }
 
 // Checks that the flag's "defaultVariant", when set, names one of the flag's
-// variants. A missing, null or empty "defaultVariant" is allowed: flagd
-// serializes a missing defaultVariant as "" over SyncFlags, and the evaluator
-// then falls back to the caller's default value. Expects a flag that passed
-// ValidateFlagStructure.
+// variants. A missing or null "defaultVariant" is allowed (the evaluator then
+// falls back to the caller's default value). An empty "defaultVariant" is
+// allowed too, because flagd serializes a missing or null defaultVariant as ""
+// over SyncFlags and rejecting it would reject the whole payload; the
+// evaluator does not treat "" as unset yet (see the TODO(#182) in
+// evaluator.cpp). Expects a flag that passed ValidateFlagStructure.
 absl::Status ValidateDefaultVariant(const std::string& key, const Json& flag) {
   auto default_variant_it = flag.find("defaultVariant");
   if (default_variant_it == flag.end() || !default_variant_it->is_string()) {
