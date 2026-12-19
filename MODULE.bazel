@@ -61,5 +61,5 @@ git_repository(
     name = "flagd_testbed",
     build_file = "//providers/flagd:flagd_testbed.BUILD",
     remote = "https://github.com/open-feature/flagd-testbed.git",
-    tag = "v3.11.0",
+    tag = "v3.12.0",
 )
