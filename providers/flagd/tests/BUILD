@@ -28,3 +28,19 @@ cc_test(
         "@googletest//:gtest_main",
     ],
 )
+
+cc_test(
+    name = "file_sync_test",
+    srcs = ["file_sync_test.cpp"],
+    deps = [
+        "//providers/flagd/src:flagd_configuration",
+        "//providers/flagd/src:flagd_provider",
+        "//providers/flagd/src/sync/file:file_sync",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/strings",
+        "@googletest//:gtest_main",
+        "@nlohmann_json//:json",
+        "@openfeature_cpp_sdk//openfeature",
+        "@openfeature_cpp_sdk//openfeature:evaluation_context",
+    ],
+)
