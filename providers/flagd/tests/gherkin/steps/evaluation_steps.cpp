@@ -35,6 +35,7 @@ using openfeature::contrib::flagd::test::ReasonToString;
 using openfeature::contrib::flagd::test::RecordEvaluationDetails;
 using openfeature::contrib::flagd::test::ValueToJson;
 
+// TODO(open-feature/cpp-sdk#161): drop once custom reasons are representable
 bool IsStandardReason(const std::string& reason) {
   static constexpr std::array<std::string_view, 9> kStandardReasons = {
       "STATIC",   "DEFAULT", "TARGETING_MATCH", "SPLIT", "CACHED",
@@ -325,7 +326,7 @@ THEN(TheReasonShouldBe, "the reason should be {string}") {
     return;
   }
   const std::string expected = CUKE_ARG(1);
-  // custom reasons are unrepresentable until open-feature/cpp-sdk#161
+  // TODO(open-feature/cpp-sdk#161): assert custom reasons too
   if (!IsStandardReason(expected)) {
     std::cerr << "WARNING: not asserting custom reason '" << expected
               << "' (open-feature/cpp-sdk#161)\n";
