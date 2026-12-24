@@ -30,12 +30,15 @@ SUPPORTED_FEATURES = [
 # run in the sandbox.
 # Provider gaps; remove a tag once its scenarios pass.
 GHERKIN_EXCLUDED_TAGS = [
+    # no event-payload steps yet
+    "@change-event-excludes-unchanged",
     "@deprecated",
     "@env-var",
     "@forbidden",
     "@fractional-v1",
     "@fractional-v2",
-    "@no-default-variant",
+    # no event-payload steps yet
+    "@metadata-change",
     "@semver-edge-cases",
     "@stream",
 ]

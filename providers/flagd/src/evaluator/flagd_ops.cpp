@@ -1,12 +1,14 @@
 #include "flagd_ops.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <nlohmann/json_fwd.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -409,6 +411,10 @@ absl::StatusOr<nlohmann::json> Fractional(const json_logic::JsonLogic& eval,
     }
 
     std::string targeting_key = data["targetingKey"].get<std::string>();
+    if (targeting_key.empty()) {
+      return absl::InvalidArgumentError(
+          "Missing targetingKey for fractional evaluation");
+    }
     bucketing_property_value = nlohmann::json::array({flag_key, targeting_key});
     first_value_used = false;
   } else {
@@ -443,7 +449,15 @@ absl::StatusOr<nlohmann::json> Fractional(const json_logic::JsonLogic& eval,
       weight = std::max(weight_json.get<int32_t>(), 0);
     }
 
-    distributions.push_back({item.value()[0], weight});
+    const nlohmann::json& bucket_variant = item.value()[0];
+    if (!bucket_variant.is_null() && !bucket_variant.is_string() &&
+        !bucket_variant.is_boolean() && !bucket_variant.is_number() &&
+        !IsResolveResult(bucket_variant)) {
+      return absl::InvalidArgumentError(
+          "Fractional bucket variant must be a primitive or a resolve result");
+    }
+
+    distributions.push_back({bucket_variant, weight});
     sum_of_weights += weight;
   }
 
@@ -503,6 +517,113 @@ absl::StatusOr<nlohmann::json> Fractional(const json_logic::JsonLogic& eval,
   }
 
   return absl::InternalError("Fractional bucketing failed to find a variant");
+}
+
+namespace {
+
+// metadata keys owned by flag set metadata
+constexpr std::array<std::string_view, 2> kReservedMetadataKeys = {"flagSetId",
+                                                                   "version"};
+
+bool IsReservedMetadataKey(std::string_view key) {
+  return std::find(kReservedMetadataKeys.begin(), kReservedMetadataKeys.end(),
+                   key) != kReservedMetadataKeys.end();
+}
+
+// coerces a variant like a plain targeting result
+std::optional<nlohmann::json> ResolveVariant(const nlohmann::json& value) {
+  if (value.is_null() || value.is_string()) return value;
+  if (value.is_boolean()) return value.get<bool>() ? "true" : "false";
+  return std::nullopt;
+}
+
+std::optional<nlohmann::json> ResolveMetadata(const nlohmann::json& pairs) {
+  nlohmann::json metadata = nlohmann::json::object();
+  if (pairs.is_null()) return metadata;
+  if (!pairs.is_array()) return std::nullopt;
+  for (const nlohmann::json& pair : pairs) {
+    if (!pair.is_array() || pair.size() != 2 || !pair[0].is_string()) {
+      return std::nullopt;
+    }
+    const nlohmann::json& value = pair[1];
+    // NaN and Infinity can't be encoded as JSON
+    bool valid = value.is_string() || value.is_boolean() ||
+                 (value.is_number() && std::isfinite(value.get<double>()));
+    if (!valid) return std::nullopt;
+    const auto& key = pair[0].get_ref<const std::string&>();
+    if (!IsReservedMetadataKey(key)) metadata[key] = value;
+  }
+  return metadata;
+}
+
+}  // namespace
+
+absl::StatusOr<nlohmann::json> Resolve(const json_logic::JsonLogic& eval,
+                                       const nlohmann::json& values,
+                                       const nlohmann::json& data) {
+  if (!values.is_array() || values.empty() || values.size() > 3) {
+    return absl::InvalidArgumentError("Resolve takes 1 to 3 arguments");
+  }
+  absl::StatusOr<nlohmann::json> args = eval.Apply(values, data);
+  if (!args.ok()) return args.status();
+
+  std::optional<nlohmann::json> variant = ResolveVariant((*args)[0]);
+  if (!variant) {
+    return absl::InvalidArgumentError(
+        "Resolve variant must be a string, boolean or null");
+  }
+
+  nlohmann::json reason;
+  if (args->size() > 1) {
+    if (!(*args)[1].is_null() && !(*args)[1].is_string()) {
+      return absl::InvalidArgumentError("Resolve reason must be a string");
+    }
+    reason = std::move((*args)[1]);
+  }
+
+  nlohmann::json metadata = nlohmann::json::object();
+  if (args->size() > 2) {
+    std::optional<nlohmann::json> parsed = ResolveMetadata((*args)[2]);
+    if (!parsed) {
+      return absl::InvalidArgumentError(
+          "Resolve metadata must be a list of [key, primitive] pairs");
+    }
+    metadata = std::move(*parsed);
+  }
+
+  nlohmann::json result = {{"variant", std::move(*variant)},
+                           {"reason", std::move(reason)},
+                           {"metadata", std::move(metadata)}};
+  // ops return JSON; binary can't come from config text, so it marks a result
+  return nlohmann::json::binary(nlohmann::json::to_cbor(result),
+                                kResolveSubtype);
+}
+
+bool IsResolveResult(const nlohmann::json& value) {
+  return value.is_binary() && value.get_binary().has_subtype() &&
+         value.get_binary().subtype() == kResolveSubtype;
+}
+
+std::optional<ResolveResult> DecodeResolveResult(const nlohmann::json& value) {
+  if (!IsResolveResult(value)) return std::nullopt;
+  nlohmann::json decoded =
+      nlohmann::json::from_cbor(value.get_binary(), true, false);
+  if (decoded.is_discarded() || !decoded.is_object()) return std::nullopt;
+
+  ResolveResult result;
+  if (auto field = decoded.find("variant");
+      field != decoded.end() && field->is_string()) {
+    result.variant = std::move(field->get_ref<std::string&>());
+  }
+  if (auto field = decoded.find("reason");
+      field != decoded.end() && field->is_string()) {
+    result.reason = std::move(field->get_ref<std::string&>());
+  }
+  if (auto field = decoded.find("metadata");
+      field != decoded.end() && field->is_object()) {
+    result.metadata = std::move(*field);
+  }
+  return result;
 }
 
 }  // namespace flagd

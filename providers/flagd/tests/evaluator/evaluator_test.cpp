@@ -467,6 +467,17 @@ INSTANTIATE_TEST_SUITE_P(DefaultVariantHandling, EvaluatorDefaultVariantTest,
             },
             "defaultVariant": null
           }
+        })",
+                             // Empty default variant, as sent over SyncFlags
+                             R"({
+          "my-bool-flag": {
+            "state": "ENABLED",
+            "variants": {
+              "on": true,
+              "off": false
+            },
+            "defaultVariant": ""
+          }
         })"));
 
 TEST_F(EvaluatorTest, ResolveBooleanDisabled) {
