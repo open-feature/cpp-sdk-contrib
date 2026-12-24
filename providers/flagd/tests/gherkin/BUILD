@@ -39,7 +39,6 @@ GHERKIN_EXCLUDED_TAGS = [
     "@fractional-v2",
     # no event-payload steps yet
     "@metadata-change",
-    "@no-default-variant",
     "@semver-edge-cases",
     "@stream",
 ]

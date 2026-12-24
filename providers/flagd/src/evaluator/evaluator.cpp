@@ -289,11 +289,10 @@ JsonLogicEvaluator::ResolveAny(std::string_view flag_key, T default_value,
 
   openfeature::Reason reason = openfeature::Reason::kTargetingMatch;
   if (!variant.has_value()) {
-    // TODO(#182): treat an empty "defaultVariant" like null. flagd
-    // serializes a missing defaultVariant as "" over SyncFlags, which
-    // currently resolves to a GENERAL error instead of the caller's default.
+    // flagd serializes a missing defaultVariant as "" over SyncFlags
     auto default_it = flag_config.find("defaultVariant");
-    if (default_it != flag_config.end() && !default_it->is_null()) {
+    if (default_it != flag_config.end() && !default_it->is_null() &&
+        !(default_it->is_string() && default_it->get<std::string>().empty())) {
       variant = default_it->get<std::string>();
     }
     // a null targeting result or a missing default variant reports DEFAULT
