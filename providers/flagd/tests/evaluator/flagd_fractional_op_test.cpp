@@ -454,6 +454,11 @@ TEST_F(FlagdOpsTest, FractionalV3ImplicitTargetingKeyValidation) {
   json data_bool = data_missing;
   data_bool["targetingKey"] = true;
   EXPECT_FALSE(json_logic_.Apply(logic, data_bool).ok());
+
+  // Empty targetingKey returns error
+  json data_empty = data_missing;
+  data_empty["targetingKey"] = "";
+  EXPECT_FALSE(json_logic_.Apply(logic, data_empty).ok());
 }
 
 TEST_F(FlagdOpsTest, FractionalV3NullInputRejection) {

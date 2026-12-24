@@ -411,6 +411,10 @@ absl::StatusOr<nlohmann::json> Fractional(const json_logic::JsonLogic& eval,
     }
 
     std::string targeting_key = data["targetingKey"].get<std::string>();
+    if (targeting_key.empty()) {
+      return absl::InvalidArgumentError(
+          "Missing targetingKey for fractional evaluation");
+    }
     bucketing_property_value = nlohmann::json::array({flag_key, targeting_key});
     first_value_used = false;
   } else {
